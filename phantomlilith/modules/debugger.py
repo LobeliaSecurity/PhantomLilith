@@ -4,12 +4,12 @@ import phantomlilith.defines
 import phantomlilith.structs
 
 
-class LibraryInformation():
+class LibraryInformation:
     def __init__(self) -> None:
         self.lpBaseOfDll = None
 
 
-class ProcessInformation():
+class ProcessInformation:
     def __init__(self) -> None:
         self.pid = None
         self.fileName = None
@@ -37,25 +37,45 @@ class Core:
         self.debugAttachedToProcess = False
 
     def attach(self, pid):
-        if(ctypes.windll.kernel32.DebugActiveProcess(pid)):
+        if ctypes.windll.kernel32.DebugActiveProcess(pid):
             self.debugProcessInformation.dwProcessId = pid
             self.debugAttachedToProcess = True
             return True
+        print(f"Failed to attach to process {pid}")
+        print(f"Error: {ctypes.GetLastError()}")
         return False
 
     def detach(self):
         self.continueDebugging = False
-        return ctypes.windll.kernel32.DebugActiveProcessStop(self.debugProcessInformation.dwProcessId)
+        return ctypes.windll.kernel32.DebugActiveProcessStop(
+            self.debugProcessInformation.dwProcessId
+        )
 
     def waitForDebugEvent(self):
-        while(self.continueDebugging):
+        while self.continueDebugging:
             self.lpDebugEvent = phantomlilith.structs.DEBUG_EVENT()
-            if(not ctypes.windll.kernel32.WaitForDebugEvent(ctypes.byref(self.lpDebugEvent), 100)):
-                if(ctypes.windll.kernel32.WaitForSingleObject(self.debugProcessInformation.hProcess, 0) == phantomlilith.defines.TimeoutInterval.WAIT_OBJECT_0):
-                    self.lpDebugEvent.dwDebugEventCode = phantomlilith.defines.DebugEventCodes.EXIT_PROCESS_DEBUG_EVENT
-                    self.lpDebugEvent.dwProcessId = self.debugProcessInformation.dwProcessId
-                    self.lpDebugEvent.dwThreadId = self.debugProcessInformation.dwThreadId
-                    if(not ctypes.windll.kernel32.GetExitCodeProcess(self.debugProcessInformation.hProcess, ctypes.byref(self.lpDebugEvent.u.ExitProcess.dwExitCode))):
+            if not ctypes.windll.kernel32.WaitForDebugEvent(
+                ctypes.byref(self.lpDebugEvent), 100
+            ):
+                if (
+                    ctypes.windll.kernel32.WaitForSingleObject(
+                        self.debugProcessInformation.hProcess, 0
+                    )
+                    == phantomlilith.defines.TimeoutInterval.WAIT_OBJECT_0
+                ):
+                    self.lpDebugEvent.dwDebugEventCode = (
+                        phantomlilith.defines.DebugEventCodes.EXIT_PROCESS_DEBUG_EVENT
+                    )
+                    self.lpDebugEvent.dwProcessId = (
+                        self.debugProcessInformation.dwProcessId
+                    )
+                    self.lpDebugEvent.dwThreadId = (
+                        self.debugProcessInformation.dwThreadId
+                    )
+                    if not ctypes.windll.kernel32.GetExitCodeProcess(
+                        self.debugProcessInformation.hProcess,
+                        ctypes.byref(self.lpDebugEvent.u.ExitProcess.dwExitCode),
+                    ):
                         self.lpDebugEvent.u.ExitProcess.dwExitCode = 0xFFFFFFFF
                 else:
                     # Regular timeout
@@ -64,7 +84,7 @@ class Core:
             yield self.lpDebugEvent
 
 
-class ExceptionEventHandler():
+class ExceptionEventHandler:
     def __init__(self) -> None:
         self.__exceptionEventHandlers__ = {
             phantomlilith.defines.StatusCodes.STATUS_BREAKPOINT: self.onBreakpoint,
@@ -140,39 +160,55 @@ class DebugEventHandler(ExceptionEventHandler):
         continue_status = phantomlilith.defines.ContinueStatus.DBG_EXCEPTION_NOT_HANDLED
         try:
             continue_status = self.__exceptionEventHandlers__[
-                self.lpDebugEvent.u.Exception.ExceptionRecord.ExceptionCode]()
+                self.lpDebugEvent.u.Exception.ExceptionRecord.ExceptionCode
+            ]()
         except:
             continue_status = self.onUnknownException()
-        if(continue_status):
+        if continue_status:
             ctypes.windll.kernel32.ContinueDebugEvent(
                 self.lpDebugEvent.dwProcessId,
                 self.lpDebugEvent.dwThreadId,
-                continue_status
+                continue_status,
             )
 
     def onCreateThread(self):
         threadInformation = ProcessInformation()
         threadInformation.dwThreadId = self.lpDebugEvent.dwThreadId
         threadInformation.hThread = self.lpDebugEvent.u.CreateProcessInfo.hThread
-        threadInformation.lpStartAddress = self.lpDebugEvent.u.CreateProcessInfo.lpStartAddress
-        threadInformation.lpThreadLocalBase = self.lpDebugEvent.u.CreateProcessInfo.lpThreadLocalBase
-        self.debugProcessInformation.threads[
-            self.lpDebugEvent.dwThreadId
-        ] = threadInformation
+        threadInformation.lpStartAddress = (
+            self.lpDebugEvent.u.CreateProcessInfo.lpStartAddress
+        )
+        threadInformation.lpThreadLocalBase = (
+            self.lpDebugEvent.u.CreateProcessInfo.lpThreadLocalBase
+        )
+        self.debugProcessInformation.threads[self.lpDebugEvent.dwThreadId] = (
+            threadInformation
+        )
 
         ctypes.windll.kernel32.ContinueDebugEvent(
             self.lpDebugEvent.dwProcessId,
             self.lpDebugEvent.dwThreadId,
-            phantomlilith.defines.ContinueStatus.DBG_EXCEPTION_NOT_HANDLED)
+            phantomlilith.defines.ContinueStatus.DBG_EXCEPTION_NOT_HANDLED,
+        )
 
     def onCreateProcess(self):
-        if(not self.debugProcessInformation.hFile):
-            self.debugProcessInformation.entryPoint = self.lpDebugEvent.u.CreateProcessInfo.lpStartAddress
-            self.debugProcessInformation.hFile = self.lpDebugEvent.u.CreateProcessInfo.hFile
-            self.debugProcessInformation.lpBaseOfImage = self.lpDebugEvent.u.CreateProcessInfo.lpBaseOfImage
-            if(self.debugAttachedToProcess):
-                self.debugProcessInformation.hProcess = self.lpDebugEvent.u.CreateProcessInfo.hProcess
-                self.debugProcessInformation.hThread = self.lpDebugEvent.u.CreateProcessInfo.hThread
+        if not self.debugProcessInformation.hFile:
+            self.debugProcessInformation.entryPoint = (
+                self.lpDebugEvent.u.CreateProcessInfo.lpStartAddress
+            )
+            self.debugProcessInformation.hFile = (
+                self.lpDebugEvent.u.CreateProcessInfo.hFile
+            )
+            self.debugProcessInformation.lpBaseOfImage = (
+                self.lpDebugEvent.u.CreateProcessInfo.lpBaseOfImage
+            )
+            if self.debugAttachedToProcess:
+                self.debugProcessInformation.hProcess = (
+                    self.lpDebugEvent.u.CreateProcessInfo.hProcess
+                )
+                self.debugProcessInformation.hThread = (
+                    self.lpDebugEvent.u.CreateProcessInfo.hThread
+                )
                 self.debugProcessInformation.dwThreadId = None
 
             threadInformation = ProcessInformation()
@@ -181,32 +217,41 @@ class DebugEventHandler(ExceptionEventHandler):
             threadInformation.hThread = self.lpDebugEvent.u.CreateProcessInfo.hThread
             threadInformation.dwProcessId = self.lpDebugEvent.dwProcessId
             threadInformation.dwThreadId = self.lpDebugEvent.dwThreadId
-            threadInformation.lpBaseOfImage = self.lpDebugEvent.u.CreateProcessInfo.lpBaseOfImage
-            threadInformation.lpStartAddress = self.lpDebugEvent.u.CreateProcessInfo.lpStartAddress
-            threadInformation.lpThreadLocalBase = self.lpDebugEvent.u.CreateProcessInfo.lpThreadLocalBase
-            self.debugProcessInformation.threads[
-                self.lpDebugEvent.dwThreadId
-            ] = threadInformation
+            threadInformation.lpBaseOfImage = (
+                self.lpDebugEvent.u.CreateProcessInfo.lpBaseOfImage
+            )
+            threadInformation.lpStartAddress = (
+                self.lpDebugEvent.u.CreateProcessInfo.lpStartAddress
+            )
+            threadInformation.lpThreadLocalBase = (
+                self.lpDebugEvent.u.CreateProcessInfo.lpThreadLocalBase
+            )
+            self.debugProcessInformation.threads[self.lpDebugEvent.dwThreadId] = (
+                threadInformation
+            )
 
         ctypes.windll.kernel32.ContinueDebugEvent(
             self.lpDebugEvent.dwProcessId,
             self.lpDebugEvent.dwThreadId,
-            phantomlilith.defines.ContinueStatus.DBG_CONTINUE)
+            phantomlilith.defines.ContinueStatus.DBG_CONTINUE,
+        )
 
     def onExitThread(self):
         del self.debugProcessInformation.threads[self.lpDebugEvent.dwThreadId]
         ctypes.windll.kernel32.ContinueDebugEvent(
             self.lpDebugEvent.dwProcessId,
             self.lpDebugEvent.dwThreadId,
-            phantomlilith.defines.ContinueStatus.DBG_EXCEPTION_NOT_HANDLED)
+            phantomlilith.defines.ContinueStatus.DBG_EXCEPTION_NOT_HANDLED,
+        )
 
     def onExitProcess(self):
-        if(self.lpDebugEvent.dwProcessId == self.debugProcessInformation.dwProcessId):
+        if self.lpDebugEvent.dwProcessId == self.debugProcessInformation.dwProcessId:
             self.continueDebugging = False
         ctypes.windll.kernel32.ContinueDebugEvent(
             self.lpDebugEvent.dwProcessId,
             self.lpDebugEvent.dwThreadId,
-            phantomlilith.defines.ContinueStatus.DBG_CONTINUE)
+            phantomlilith.defines.ContinueStatus.DBG_CONTINUE,
+        )
 
     def onLoadDll(self):
         libraryInformation = LibraryInformation()
@@ -219,7 +264,8 @@ class DebugEventHandler(ExceptionEventHandler):
         ctypes.windll.kernel32.ContinueDebugEvent(
             self.lpDebugEvent.dwProcessId,
             self.lpDebugEvent.dwThreadId,
-            phantomlilith.defines.ContinueStatus.DBG_EXCEPTION_NOT_HANDLED)
+            phantomlilith.defines.ContinueStatus.DBG_EXCEPTION_NOT_HANDLED,
+        )
 
     def onUnloadDll(self):
         del self.debugProcessInformation.libraries[
@@ -228,19 +274,22 @@ class DebugEventHandler(ExceptionEventHandler):
         ctypes.windll.kernel32.ContinueDebugEvent(
             self.lpDebugEvent.dwProcessId,
             self.lpDebugEvent.dwThreadId,
-            phantomlilith.defines.ContinueStatus.DBG_EXCEPTION_NOT_HANDLED)
+            phantomlilith.defines.ContinueStatus.DBG_EXCEPTION_NOT_HANDLED,
+        )
 
     def onOutputDebugString(self):
         ctypes.windll.kernel32.ContinueDebugEvent(
             self.lpDebugEvent.dwProcessId,
             self.lpDebugEvent.dwThreadId,
-            phantomlilith.defines.ContinueStatus.DBG_EXCEPTION_NOT_HANDLED)
+            phantomlilith.defines.ContinueStatus.DBG_EXCEPTION_NOT_HANDLED,
+        )
 
     def onRip(self):
         ctypes.windll.kernel32.ContinueDebugEvent(
             self.lpDebugEvent.dwProcessId,
             self.lpDebugEvent.dwThreadId,
-            phantomlilith.defines.ContinueStatus.DBG_EXCEPTION_NOT_HANDLED)
+            phantomlilith.defines.ContinueStatus.DBG_EXCEPTION_NOT_HANDLED,
+        )
 
 
 class Engine(Core, DebugEventHandler):
@@ -251,6 +300,4 @@ class Engine(Core, DebugEventHandler):
 
     def debugLoop(self):
         for lpDebugEvent in self.waitForDebugEvent():
-            self.__debugEventHandlers__[
-                lpDebugEvent.dwDebugEventCode
-            ]()
+            self.__debugEventHandlers__[lpDebugEvent.dwDebugEventCode]()

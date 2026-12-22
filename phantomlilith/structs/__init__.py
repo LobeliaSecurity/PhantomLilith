@@ -289,6 +289,9 @@ class PROCESS_BASIC_INFORMATION(Structure):
 
 
 class MODULEINFO(Structure):
+    lpBaseOfDll: ctypes.c_void_p
+    SizeOfImage: ctypes.c_void_p
+    EntryPoint: ctypes.c_void_p
     _fields_ = [
         ("lpBaseOfDll", ctypes.c_void_p),
         ("SizeOfImage", ctypes.c_void_p),
