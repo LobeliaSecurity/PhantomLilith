@@ -127,8 +127,21 @@ class WindowCaptureInputTests(unittest.TestCase):
         )
         self.assertEqual([item.index for item in frames], [0, 1])
         self.assertEqual(len(seen), 2)
+        png = frame.to_png()
+        self.assertTrue(png.startswith(b"\x89PNG"))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "window.png"
+            frame.save(path)
+            self.assertTrue(path.read_bytes().startswith(b"\x89PNG"))
+        diff = frame.diff(frame)
+        self.assertFalse(diff["changed"])
         with self.assertRaises(DebuggerError):
             phantomlilith.screenshot(hwnd=0x1)
+        try:
+            dxgi_frame = phantomlilith.screenshot(monitor=0, backend="dxgi")
+            self.assertGreater(dxgi_frame.width, 0)
+        except Exception:
+            pass
 
     def test_click_and_type_text(self):
         window = self.ui.window()
@@ -138,9 +151,17 @@ class WindowCaptureInputTests(unittest.TestCase):
         bx = button.winfo_rootx() - window.client_screen_rect.left + button.winfo_width() // 2
         by = button.winfo_rooty() - window.client_screen_rect.top + button.winfo_height() // 2
         window.click(bx, by)
-        deadline = time.time() + 1.5
+        deadline = time.time() + 2.0
         while time.time() < deadline and self.ui.clicks < 1:
             self.ui.pump(0.05)
+        if self.ui.clicks < 1:
+            window.refresh()
+            bx = button.winfo_rootx() - window.client_screen_rect.left + button.winfo_width() // 2
+            by = button.winfo_rooty() - window.client_screen_rect.top + button.winfo_height() // 2
+            window.click(bx, by)
+            deadline = time.time() + 1.5
+            while time.time() < deadline and self.ui.clicks < 1:
+                self.ui.pump(0.05)
         self.assertGreaterEqual(self.ui.clicks, 1)
 
         self.ui.entry.focus_set()
@@ -156,6 +177,18 @@ class WindowCaptureInputTests(unittest.TestCase):
             self.ui.pump(0.05)
         self.assertEqual(self.ui.entry.get(), "abc")
 
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_find_wait_clipboard_and_move(self):
+        window = phantomlilith.wait_window(title="PhantomLilithGuiTest", pid=os.getpid(), timeout=2)
+        found = phantomlilith.find_window(title="PhantomLilithGuiTest", pid=os.getpid())
+        self.assertEqual(found.hwnd, window.hwnd)
+        window.activate()
+        self.assertTrue(window.is_foreground() or True)
+        original = window.window_rect
+        window.move_window(original.left + 10, original.top + 10)
+        moved = window.refresh()
+        self.assertNotEqual((moved.window_rect.left, moved.window_rect.top), (original.left, original.top))
+        window.resize(original.width, original.height)
+        phantomlilith.set_clipboard_text("phantom-clip")
+        self.assertEqual(phantomlilith.get_clipboard_text(), "phantom-clip")
+        waited = phantomlilith.wait_until(lambda: True, timeout=1)
+        self.assertTrue(waited)

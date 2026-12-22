@@ -277,7 +277,8 @@ class MemoryMap:
             query = kernel32.kernel32.VirtualQueryEx
             handle = self.handle
             info_size = ctypes.sizeof(info)
-            while address < MAX_USER_ADDRESS:
+            max_address = 0x7FFEFFFF if getattr(self._process, "wow64", False) else MAX_USER_ADDRESS
+            while address < max_address:
                 result = query(
                     handle,
                     ctypes.c_void_p(address),
@@ -671,7 +672,32 @@ class MemoryMap:
                 if piece is not None:
                     selected.append(piece)
         selected.sort(key=lambda item: item.base)
-        return selected
+        return self._merge_adjacent(selected)
+
+    def _merge_adjacent(self, regions: list[MemoryRegion]) -> list[MemoryRegion]:
+        if not regions:
+            return regions
+        merged = [regions[0]]
+        for region in regions[1:]:
+            last = merged[-1]
+            if (
+                last.base + last.size == region.base
+                and last.protect == region.protect
+                and last.state == region.state
+                and last.type == region.type
+            ):
+                merged[-1] = MemoryRegion(
+                    base=last.base,
+                    allocation_base=last.allocation_base,
+                    size=last.size + region.size,
+                    state=last.state,
+                    protect=last.protect,
+                    allocation_protect=last.allocation_protect,
+                    type=last.type,
+                )
+            else:
+                merged.append(region)
+        return merged
 
     def _read_for_scan(self, address: int, size: int) -> bytes | None:
         data = self._rpm_unlocked_copy(address, size)
@@ -679,17 +705,24 @@ class MemoryMap:
             return data
         collected = bytearray()
         offset = 0
+        fallback = min(size, 64 * 1024)
         while offset < size:
+            chunk = min(fallback, size - offset)
+            piece = self._rpm_unlocked_copy(address + offset, chunk)
+            if piece and len(piece) == chunk:
+                collected.extend(piece)
+                offset += chunk
+                continue
             page_left = PAGE_SIZE - ((address + offset) % PAGE_SIZE)
-            chunk = min(page_left, size - offset)
-            page = self._rpm_unlocked_copy(address + offset, chunk)
+            page_chunk = min(page_left, size - offset)
+            page = self._rpm_unlocked_copy(address + offset, page_chunk)
             if page:
                 collected.extend(page)
+                offset += len(page)
             elif collected:
                 break
             else:
                 return None
-            offset += chunk
         return bytes(collected) if collected else None
 
     def _cancelled(self, cancel) -> bool:

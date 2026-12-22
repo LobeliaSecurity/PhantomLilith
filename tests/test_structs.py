@@ -48,6 +48,19 @@ class StructLayoutTests(unittest.TestCase):
         self.assertEqual(INPUT.union.offset, 8)
         self.assertTrue(hasattr(structs, "INPUT"))
         self.assertTrue(hasattr(structs, "RECT"))
+        from phantomlilith.structs.context import WOW64_CONTEXT
+        from phantomlilith.structs.pe import IMAGE_NT_HEADERS32, IMAGE_OPTIONAL_HEADER32
+
+        self.assertGreater(ctypes.sizeof(WOW64_CONTEXT), 700)
+        self.assertEqual(IMAGE_OPTIONAL_HEADER32.Magic.offset, 0)
+        self.assertGreater(ctypes.sizeof(IMAGE_NT_HEADERS32), 200)
+        from phantomlilith.cpu import disassemble
+
+        self.assertEqual(disassemble(b"\x90").mnemonic, "nop")
+        self.assertEqual(disassemble(b"\xC3").mnemonic, "ret")
+        call = disassemble(b"\xE8\x00\x00\x00\x00", address=0x1000)
+        self.assertEqual(call.mnemonic, "call")
+        self.assertEqual(call.relative_target, 0)
 
 
 if __name__ == "__main__":

@@ -35,6 +35,9 @@ from phantomlilith.defines.windows import (
     ProcessInformationClass,
     SE_DEBUG_NAME,
     STARTUPINFO_FLAGS,
+    ClipboardFormats,
+    GlobalAllocFlags,
+    SetWindowPosFlags,
     ShowWindowCommands,
     SystemMetrics,
     ThreadInformationClass,
@@ -42,6 +45,9 @@ from phantomlilith.defines.windows import (
     TokenAccess,
     VirtualKeys,
     WHEEL_DELTA,
+    CREATE_ALWAYS,
+    FILE_ATTRIBUTE_NORMAL,
+    GENERIC_WRITE,
 )
 
 __all__ = [
@@ -79,6 +85,12 @@ __all__ = [
     "SE_DEBUG_NAME",
     "STARTUPINFO_FLAGS",
     "SeverityCodes",
+    "ClipboardFormats",
+    "CREATE_ALWAYS",
+    "FILE_ATTRIBUTE_NORMAL",
+    "GENERIC_WRITE",
+    "GlobalAllocFlags",
+    "SetWindowPosFlags",
     "ShowWindowCommands",
     "StatusCodes",
     "SystemMetrics",

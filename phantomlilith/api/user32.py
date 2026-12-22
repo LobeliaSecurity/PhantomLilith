@@ -121,6 +121,33 @@ user32.MapVirtualKeyW.restype = UINT
 user32.VkKeyScanW.argtypes = [ctypes.wintypes.WCHAR]
 user32.VkKeyScanW.restype = ctypes.c_short
 
+user32.FindWindowW.argtypes = [LPCWSTR, LPCWSTR]
+user32.FindWindowW.restype = HWND
+
+user32.SetWindowPos.argtypes = [HWND, HWND, INT, INT, INT, INT, UINT]
+user32.SetWindowPos.restype = BOOL
+
+user32.MoveWindow.argtypes = [HWND, INT, INT, INT, INT, BOOL]
+user32.MoveWindow.restype = BOOL
+
+user32.OpenClipboard.argtypes = [HWND]
+user32.OpenClipboard.restype = BOOL
+
+user32.CloseClipboard.argtypes = []
+user32.CloseClipboard.restype = BOOL
+
+user32.EmptyClipboard.argtypes = []
+user32.EmptyClipboard.restype = BOOL
+
+user32.GetClipboardData.argtypes = [UINT]
+user32.GetClipboardData.restype = HANDLE
+
+user32.SetClipboardData.argtypes = [UINT, HANDLE]
+user32.SetClipboardData.restype = HANDLE
+
+user32.IsClipboardFormatAvailable.argtypes = [UINT]
+user32.IsClipboardFormatAvailable.restype = BOOL
+
 if hasattr(user32, "SetProcessDpiAwarenessContext"):
     user32.SetProcessDpiAwarenessContext.argtypes = [HANDLE]
     user32.SetProcessDpiAwarenessContext.restype = BOOL

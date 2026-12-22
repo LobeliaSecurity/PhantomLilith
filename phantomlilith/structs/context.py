@@ -121,6 +121,60 @@ class CONTEXT(Structure):
     ]
 
 
+class WOW64_FLOATING_SAVE_AREA(Structure):
+    _fields_ = [
+        ("ControlWord", DWORD),
+        ("StatusWord", DWORD),
+        ("TagWord", DWORD),
+        ("ErrorOffset", DWORD),
+        ("ErrorSelector", DWORD),
+        ("DataOffset", DWORD),
+        ("DataSelector", DWORD),
+        ("RegisterArea", BYTE * 80),
+        ("Cr0NpxState", DWORD),
+    ]
+
+
+class WOW64_CONTEXT(Structure):
+    _fields_ = [
+        ("ContextFlags", DWORD),
+        ("Dr0", DWORD),
+        ("Dr1", DWORD),
+        ("Dr2", DWORD),
+        ("Dr3", DWORD),
+        ("Dr6", DWORD),
+        ("Dr7", DWORD),
+        ("FloatSave", WOW64_FLOATING_SAVE_AREA),
+        ("SegGs", DWORD),
+        ("SegFs", DWORD),
+        ("SegEs", DWORD),
+        ("SegDs", DWORD),
+        ("Edi", DWORD),
+        ("Esi", DWORD),
+        ("Ebx", DWORD),
+        ("Edx", DWORD),
+        ("Ecx", DWORD),
+        ("Eax", DWORD),
+        ("Ebp", DWORD),
+        ("Eip", DWORD),
+        ("SegCs", DWORD),
+        ("EFlags", DWORD),
+        ("Esp", DWORD),
+        ("SegSs", DWORD),
+        ("ExtendedRegisters", BYTE * 512),
+    ]
+
+
+class AlignedWow64Context:
+    def __init__(self) -> None:
+        size = ctypes.sizeof(WOW64_CONTEXT)
+        self._storage = (ctypes.c_char * (size + 16))()
+        address = ctypes.addressof(self._storage)
+        aligned = (address + 15) & ~15
+        self.context = WOW64_CONTEXT.from_address(aligned)
+        ctypes.memset(aligned, 0, size)
+
+
 class AlignedContext:
     """CONTEXT storage aligned to 16 bytes, required by GetThreadContext."""
 

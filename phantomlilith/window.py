@@ -7,6 +7,7 @@ from phantomlilith.api import kernel32, user32
 from phantomlilith.defines import (
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     MonitorFlags,
+    SetWindowPosFlags,
     ShowWindowCommands,
 )
 from phantomlilith.errors import DebuggerError, check_bool
@@ -150,6 +151,86 @@ class WindowInfo:
 
         return type_text(self, text, **kwargs)
 
+    def is_foreground(self) -> bool:
+        handle = require_window(self.hwnd)
+        return int(user32.user32.GetForegroundWindow() or 0) == handle
+
+    def move_window(self, x: int, y: int) -> "WindowInfo":
+        handle = require_window(self.hwnd)
+        check_bool(
+            user32.user32.SetWindowPos(
+                handle,
+                None,
+                int(x),
+                int(y),
+                0,
+                0,
+                SetWindowPosFlags.SWP_NOSIZE | SetWindowPosFlags.SWP_NOZORDER,
+            ),
+            "SetWindowPos",
+        )
+        return self.refresh()
+
+    def resize(self, width: int, height: int) -> "WindowInfo":
+        handle = require_window(self.hwnd)
+        check_bool(
+            user32.user32.SetWindowPos(
+                handle,
+                None,
+                0,
+                0,
+                int(width),
+                int(height),
+                SetWindowPosFlags.SWP_NOMOVE | SetWindowPosFlags.SWP_NOZORDER,
+            ),
+            "SetWindowPos",
+        )
+        return self.refresh()
+
+    def wait(self, predicate=None, *, timeout: float = 5.0, interval: float = 0.05):
+        from phantomlilith.clipboard import wait_until
+
+        def check():
+            self.refresh()
+            if predicate is None:
+                return self if self.visible else None
+            return self if predicate(self) else None
+
+        return wait_until(check, timeout=timeout, interval=interval)
+
+    def wait_pixel_change(self, *, timeout: float = 5.0, interval: float = 0.1, client_only: bool = False):
+        from phantomlilith.capture import screenshot
+        from phantomlilith.clipboard import wait_until
+
+        baseline = screenshot(hwnd=self.hwnd, client_only=client_only)
+
+        def check():
+            current = screenshot(hwnd=self.hwnd, client_only=client_only)
+            return current if current.pixels != baseline.pixels else None
+
+        return wait_until(check, timeout=timeout, interval=interval)
+
+    def wait_region(
+        self,
+        x: int,
+        y: int,
+        width: int,
+        height: int,
+        expected: bytes,
+        *,
+        timeout: float = 5.0,
+        interval: float = 0.1,
+        client_only: bool = True,
+    ):
+        from phantomlilith.capture import screenshot
+        from phantomlilith.clipboard import wait_until
+
+        def check():
+            frame = screenshot(hwnd=self.hwnd, client_only=client_only)
+            return frame if frame.region_bytes(x, y, width, height) == expected else None
+
+        return wait_until(check, timeout=timeout, interval=interval)
+
     def __repr__(self) -> str:
         return (
             f"WindowInfo(hwnd=0x{self.hwnd:X}, pid={self.pid}, title={self.title!r}, "
@@ -221,6 +302,59 @@ def _enum_hwnds(*, parent: int | None = None) -> list[int]:
     else:
         user32.user32.EnumChildWindows(int(parent), callback, 0)
     return found
+
+
+def wait_until(predicate, *, timeout: float = 5.0, interval: float = 0.05):
+    from phantomlilith.clipboard import wait_until as _wait_until
+
+    return _wait_until(predicate, timeout=timeout, interval=interval)
+
+
+def find_window(
+    title: str | None = None,
+    class_name: str | None = None,
+    pid: int | None = None,
+    *,
+    visible_only: bool = True,
+    include_children: bool = False,
+) -> WindowInfo:
+    if title is None and class_name is None and pid is None:
+        raise DebuggerError("find_window requires title, class_name, or pid")
+    matches = []
+    for window in list_windows(pid=pid, visible_only=visible_only, include_children=include_children):
+        if title is not None and title.lower() not in window.title.lower():
+            continue
+        if class_name is not None and window.class_name.lower() != class_name.lower():
+            continue
+        matches.append(window)
+    if not matches:
+        raise DebuggerError("window not found")
+    return matches[0]
+
+
+def wait_window(
+    title: str | None = None,
+    class_name: str | None = None,
+    pid: int | None = None,
+    *,
+    timeout: float = 5.0,
+    interval: float = 0.05,
+    visible_only: bool = True,
+) -> WindowInfo:
+    from phantomlilith.clipboard import wait_until
+
+    def check():
+        try:
+            return find_window(
+                title=title,
+                class_name=class_name,
+                pid=pid,
+                visible_only=visible_only,
+            )
+        except DebuggerError:
+            return None
+
+    return wait_until(check, timeout=timeout, interval=interval)
 
 
 def list_windows(

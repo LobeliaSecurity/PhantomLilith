@@ -4,14 +4,25 @@ from dataclasses import dataclass
 
 from phantomlilith.errors import DebuggerError
 from phantomlilith.structs.pe import (
+    IMAGE_BASE_RELOCATION,
+    IMAGE_DIRECTORY_ENTRY_BASERELOC,
     IMAGE_DIRECTORY_ENTRY_EXPORT,
+    IMAGE_DIRECTORY_ENTRY_IMPORT,
+    IMAGE_DIRECTORY_ENTRY_TLS,
     IMAGE_DOS_HEADER,
     IMAGE_DOS_SIGNATURE,
     IMAGE_EXPORT_DIRECTORY,
+    IMAGE_IMPORT_DESCRIPTOR,
+    IMAGE_NT_HEADERS32,
     IMAGE_NT_HEADERS64,
+    IMAGE_NT_OPTIONAL_HDR32_MAGIC,
     IMAGE_NT_OPTIONAL_HDR64_MAGIC,
     IMAGE_NT_SIGNATURE,
+    IMAGE_ORDINAL_FLAG32,
+    IMAGE_ORDINAL_FLAG64,
     IMAGE_SECTION_HEADER,
+    IMAGE_TLS_DIRECTORY32,
+    IMAGE_TLS_DIRECTORY64,
 )
 
 
@@ -31,6 +42,29 @@ class PeExport:
     rva: int
     address: int
     forwarder: str | None = None
+
+
+@dataclass
+class PeImport:
+    dll: str
+    name: str | None
+    ordinal: int | None
+    thunk_rva: int
+    address: int
+
+
+@dataclass
+class PeRelocation:
+    rva: int
+    type: int
+
+
+@dataclass
+class PeTls:
+    start: int
+    end: int
+    index: int
+    callbacks: int
 
 
 @dataclass
@@ -58,19 +92,31 @@ class PeImage:
         if self.dos.e_magic != IMAGE_DOS_SIGNATURE:
             raise DebuggerError(f"invalid DOS signature at 0x{self.base:X}")
         nt_address = self.base + int(self.dos.e_lfanew)
-        self.nt = IMAGE_NT_HEADERS64.from_bytes(
-            memory.read(nt_address, IMAGE_NT_HEADERS64.sizeof())
-        )
+        magic_bytes = memory.read(nt_address + 24, 2)
+        magic = int.from_bytes(magic_bytes, "little")
+        if magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC:
+            self.pe32 = False
+            self.nt = IMAGE_NT_HEADERS64.from_bytes(
+                memory.read(nt_address, IMAGE_NT_HEADERS64.sizeof())
+            )
+        elif magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC:
+            self.pe32 = True
+            self.nt = IMAGE_NT_HEADERS32.from_bytes(
+                memory.read(nt_address, IMAGE_NT_HEADERS32.sizeof())
+            )
+        else:
+            raise DebuggerError(f"unsupported PE magic 0x{magic:X}")
         if self.nt.Signature != IMAGE_NT_SIGNATURE:
             raise DebuggerError(f"invalid NT signature at 0x{self.base:X}")
-        if self.nt.OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC:
-            raise DebuggerError("only PE32+ images are supported")
         self.entry_rva = int(self.nt.OptionalHeader.AddressOfEntryPoint)
         self.image_size = int(self.nt.OptionalHeader.SizeOfImage)
         self.sections = self._read_sections(nt_address)
         self._export_tables: _ExportTables | None = None
         self._exports: list[PeExport] | None = None
         self._export_map: dict[str, PeExport] | None = None
+        self._imports: list[PeImport] | None = None
+        self._relocs: list[PeRelocation] | None = None
+        self._tls: PeTls | None = None
         self._name_cache: dict[int, str] = {}
 
     @property
@@ -271,6 +317,110 @@ class PeImage:
         if item.forwarder:
             raise DebuggerError(f"export {name} is forwarded to {item.forwarder}")
         return item.address
+
+    def _directory(self, index: int) -> tuple[int, int]:
+        directory = self.nt.OptionalHeader.DataDirectory[index]
+        return int(directory.VirtualAddress), int(directory.Size)
+
+    def imports(self) -> list[PeImport]:
+        if self._imports is not None:
+            return self._imports
+        rva, size = self._directory(IMAGE_DIRECTORY_ENTRY_IMPORT)
+        results: list[PeImport] = []
+        if not rva or not size:
+            self._imports = results
+            return results
+        thunk_size = 4 if self.pe32 else 8
+        ordinal_flag = IMAGE_ORDINAL_FLAG32 if self.pe32 else IMAGE_ORDINAL_FLAG64
+        offset = 0
+        desc_size = IMAGE_IMPORT_DESCRIPTOR.sizeof()
+        while offset + desc_size <= size:
+            desc = IMAGE_IMPORT_DESCRIPTOR.from_bytes(
+                self.memory.read(self.base + rva + offset, desc_size)
+            )
+            if not desc.Name and not desc.FirstThunk:
+                break
+            dll = self._read_ascii(self.base + int(desc.Name)) if desc.Name else ""
+            thunk_rva = int(desc.OriginalFirstThunk or desc.FirstThunk)
+            iat_rva = int(desc.FirstThunk)
+            index = 0
+            while thunk_rva:
+                raw = self.memory.read(self.base + thunk_rva + index * thunk_size, thunk_size)
+                value = int.from_bytes(raw, "little")
+                if not value:
+                    break
+                name = None
+                ordinal = None
+                if value & ordinal_flag:
+                    ordinal = value & 0xFFFF
+                else:
+                    name = self._read_ascii(self.base + (value & 0x7FFFFFFF) + 2)
+                results.append(
+                    PeImport(
+                        dll=dll,
+                        name=name,
+                        ordinal=ordinal,
+                        thunk_rva=iat_rva + index * thunk_size,
+                        address=self.base + iat_rva + index * thunk_size,
+                    )
+                )
+                index += 1
+                if index > 4096:
+                    break
+            offset += desc_size
+        self._imports = results
+        return results
+
+    def relocations(self) -> list[PeRelocation]:
+        if self._relocs is not None:
+            return self._relocs
+        rva, size = self._directory(IMAGE_DIRECTORY_ENTRY_BASERELOC)
+        results: list[PeRelocation] = []
+        if not rva or not size:
+            self._relocs = results
+            return results
+        offset = 0
+        header_size = IMAGE_BASE_RELOCATION.sizeof()
+        while offset + header_size <= size:
+            block = IMAGE_BASE_RELOCATION.from_bytes(
+                self.memory.read(self.base + rva + offset, header_size)
+            )
+            block_size = int(block.SizeOfBlock)
+            if block_size < header_size:
+                break
+            count = (block_size - header_size) // 2
+            raw = self.memory.read(self.base + rva + offset + header_size, count * 2)
+            for i in range(count):
+                entry = int.from_bytes(raw[i * 2 : i * 2 + 2], "little")
+                rel_type = entry >> 12
+                rel_off = entry & 0x0FFF
+                if rel_type:
+                    results.append(PeRelocation(rva=int(block.VirtualAddress) + rel_off, type=rel_type))
+            offset += block_size
+        self._relocs = results
+        return results
+
+    def tls(self) -> PeTls | None:
+        if self._tls is not None:
+            return self._tls
+        rva, size = self._directory(IMAGE_DIRECTORY_ENTRY_TLS)
+        if not rva or not size:
+            return None
+        if self.pe32:
+            raw = IMAGE_TLS_DIRECTORY32.from_bytes(
+                self.memory.read(self.base + rva, IMAGE_TLS_DIRECTORY32.sizeof())
+            )
+        else:
+            raw = IMAGE_TLS_DIRECTORY64.from_bytes(
+                self.memory.read(self.base + rva, IMAGE_TLS_DIRECTORY64.sizeof())
+            )
+        self._tls = PeTls(
+            start=int(raw.StartAddressOfRawData),
+            end=int(raw.EndAddressOfRawData),
+            index=int(raw.AddressOfIndex),
+            callbacks=int(raw.AddressOfCallBacks),
+        )
+        return self._tls
 
     def _read_ascii(self, address: int, limit: int = 512) -> str:
         chunk = 64

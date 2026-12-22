@@ -440,6 +440,41 @@ VirtualKeys = DefineUtilClass(
     )
 )
 
+SetWindowPosFlags = DefineUtilClass(
+    DefineMapping(
+        {
+            "SWP_NOSIZE": 0x0001,
+            "SWP_NOMOVE": 0x0002,
+            "SWP_NOZORDER": 0x0004,
+            "SWP_NOACTIVATE": 0x0010,
+            "SWP_SHOWWINDOW": 0x0040,
+        }
+    )
+)
+
+ClipboardFormats = DefineUtilClass(
+    DefineMapping(
+        {
+            "CF_TEXT": 1,
+            "CF_UNICODETEXT": 13,
+        }
+    )
+)
+
+GlobalAllocFlags = DefineUtilClass(
+    DefineMapping(
+        {
+            "GMEM_FIXED": 0x0000,
+            "GMEM_MOVEABLE": 0x0002,
+            "GMEM_ZEROINIT": 0x0040,
+            "GHND": 0x0042,
+        }
+    )
+)
+
 CCHDEVICENAME = 32
 WHEEL_DELTA = 120
 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+GENERIC_WRITE = 0x40000000
+CREATE_ALWAYS = 2
+FILE_ATTRIBUTE_NORMAL = 0x80

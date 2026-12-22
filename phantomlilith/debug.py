@@ -60,11 +60,39 @@ class DebugEvent:
         if self.thread and self.cpu is not None:
             self.thread.set_context(self.cpu)
 
+    @property
+    def stack(self):
+        cached = self.extra.get("stack")
+        if cached is not None:
+            return cached
+        if self.thread:
+            return self.thread.stack()
+        return []
+
+    @property
+    def disassembly(self):
+        cached = self.extra.get("disassembly")
+        if cached is not None:
+            return cached
+        if self.cpu is not None:
+            return self.process.disassemble(self.cpu.rip, 8)
+        return []
+
 
 class DebugSession:
-    def __init__(self, process: Process, *, kill_on_exit: bool = False) -> None:
+    def __init__(
+        self,
+        process: Process,
+        *,
+        kill_on_exit: bool = False,
+        follow_children: bool = False,
+        dump_on_exception: str | None = None,
+    ) -> None:
         self.process = process
         self.kill_on_exit = kill_on_exit
+        self.follow_children = follow_children
+        self.dump_on_exception = dump_on_exception
+        self.children: dict[int, Process] = {}
         self.attached = False
         self.running = False
         self.exit_code: int | None = None
@@ -205,7 +233,12 @@ class DebugSession:
         startup.cb = ctypes.sizeof(STARTUPINFOW)
         info = PROCESS_INFORMATION()
         cmdline = ctypes.create_unicode_buffer(command_line)
-        flags = CreateProcessFlags.DEBUG_ONLY_THIS_PROCESS | CreateProcessFlags.CREATE_UNICODE_ENVIRONMENT
+        debug_flag = (
+            CreateProcessFlags.DEBUG_PROCESS
+            if self.follow_children
+            else CreateProcessFlags.DEBUG_ONLY_THIS_PROCESS
+        )
+        flags = debug_flag | CreateProcessFlags.CREATE_UNICODE_ENVIRONMENT
         check_bool(
             kernel32.kernel32.CreateProcessW(
                 application,
@@ -474,6 +507,17 @@ class DebugSession:
             process=self.process,
             thread=thread,
         )
+        pid = int(raw.dwProcessId)
+        if (
+            self.follow_children
+            and self.process.pid
+            and pid != int(self.process.pid)
+            and code != DebugEventCodes.CREATE_PROCESS_DEBUG_EVENT
+        ):
+            event = self._on_child_event(raw)
+            self.last_event = event
+            self._emit(event)
+            return event
         if code == DebugEventCodes.CREATE_PROCESS_DEBUG_EVENT:
             event = self._on_create_process(raw)
         elif code == DebugEventCodes.CREATE_THREAD_DEBUG_EVENT:
@@ -505,14 +549,45 @@ class DebugSession:
                 event.cpu = event.thread.get_context()
             except Exception as exc:
                 logger.debug("context fetch failed: %s", exc)
+        if event.kind in {"breakpoint", "single_step", "exception"}:
+            try:
+                event.extra["stack"] = event.thread.stack() if event.thread else []
+                if event.cpu is not None:
+                    event.extra["disassembly"] = event.process.disassemble(event.cpu.rip, 1)
+            except Exception as exc:
+                logger.debug("stack/disassembly fill failed: %s", exc)
+            if self.dump_on_exception and event.kind == "exception":
+                try:
+                    event.process.dump(self.dump_on_exception)
+                except Exception as exc:
+                    logger.debug("exception dump failed: %s", exc)
         self._emit(event)
         event.flush_context()
         return event
+
+    @property
+    def stack(self):
+        if self.last_event and self.last_event.thread:
+            return self.last_event.thread.stack()
+        return []
+
+    @property
+    def disassembly(self):
+        if self.last_event and self.last_event.cpu:
+            return self.process.disassemble(self.last_event.cpu.rip, 8)
+        return []
+
+    def dump(self, path, *, full: bool = False):
+        return self.process.dump(path, full=full)
 
     def _on_create_process(self, raw: DEBUG_EVENT) -> DebugEvent:
         info = raw.u.CreateProcessInfo
         if info.hFile:
             Handle(info.hFile, owns=True).close()
+        pid = int(raw.dwProcessId)
+        if self.process.pid and pid != int(self.process.pid) and self.follow_children:
+            return self._on_child_create(raw)
+        self.process.pid = pid or self.process.pid
         self.process.attach_handle(int(info.hProcess), owns=False)
         self.process.image_base = int(info.lpBaseOfImage or 0) or None
         self.process.entry_point = int(info.lpStartAddress or 0) or None
@@ -580,6 +655,56 @@ class DebugSession:
         self.process.remove_thread(tid)
         return event
 
+    def _on_child_create(self, raw: DEBUG_EVENT) -> DebugEvent:
+        info = raw.u.CreateProcessInfo
+        pid = int(raw.dwProcessId)
+        child = Process(pid)
+        child.attach_handle(int(info.hProcess), owns=False)
+        child.image_base = int(info.lpBaseOfImage or 0) or None
+        child.entry_point = int(info.lpStartAddress or 0) or None
+        try:
+            child.refresh_identity()
+            child.detect_wow64()
+            child.refresh_modules()
+            child.memory.refresh()
+        except Exception as exc:
+            logger.debug("child process init failed: %s", exc)
+        self.children[pid] = child
+        if info.hThread:
+            Handle(int(info.hThread), owns=True).close()
+        return DebugEvent(
+            session=self,
+            raw=raw,
+            kind="child_create",
+            process=child,
+            address=child.entry_point,
+            extra={"pid": pid},
+            continue_status=ContinueStatus.DBG_CONTINUE,
+        )
+
+    def _on_child_event(self, raw: DEBUG_EVENT) -> DebugEvent:
+        pid = int(raw.dwProcessId)
+        child = self.children.get(pid)
+        code = int(raw.dwDebugEventCode)
+        kind = "child_event"
+        if code == DebugEventCodes.EXIT_PROCESS_DEBUG_EVENT:
+            kind = "child_exit"
+            if child is not None:
+                child.close()
+                self.children.pop(pid, None)
+        elif code == DebugEventCodes.LOAD_DLL_DEBUG_EVENT:
+            kind = "child_dll_load"
+            if raw.u.LoadDll.hFile:
+                Handle(int(raw.u.LoadDll.hFile), owns=True).close()
+        return DebugEvent(
+            session=self,
+            raw=raw,
+            kind=kind,
+            process=child or self.process,
+            continue_status=ContinueStatus.DBG_CONTINUE,
+            extra={"pid": pid},
+        )
+
     def _on_exit_process(self, raw: DEBUG_EVENT) -> DebugEvent:
         self.exit_code = int(raw.u.ExitProcess.dwExitCode)
         self.running = False
@@ -601,6 +726,12 @@ class DebugSession:
         self.process.refresh_modules()
         self.process.memory.invalidate()
         name = path.split("\\")[-1] if path else f"mod_{base:X}"
+        try:
+            module = self.process.modules.get(name.lower())
+            size = int(module.size) if module is not None else 0
+            self.process.symbols().load_module(path or name, base, size)
+        except Exception as exc:
+            logger.debug("SymLoadModuleEx failed: %s", exc)
         try:
             self.breakpoints.resolve_deferred(name)
         except Exception as exc:
@@ -883,7 +1014,8 @@ class DebugSession:
             bp.callback(event)
         if bp.break_on_return and event.thread is not None:
             try:
-                raw = self.process.memory.read(event.thread.get_context().rsp, 8)
+                width = 4 if self.process.wow64 else 8
+                raw = self.process.memory.read(event.thread.get_context().rsp, width)
                 target = int.from_bytes(raw, "little")
                 if target:
                     temp = Breakpoint(
@@ -958,16 +1090,28 @@ class DebugSession:
         self.process.close()
 
 
-def attach(pid: int, *, kill_on_exit: bool = False) -> DebugSession:
+def attach(pid: int, *, kill_on_exit: bool = False, dump_on_exception: str | None = None) -> DebugSession:
     process = Process(pid)
-    session = DebugSession(process, kill_on_exit=kill_on_exit)
+    session = DebugSession(process, kill_on_exit=kill_on_exit, dump_on_exception=dump_on_exception)
     session.attach()
     return session
 
 
-def launch(command, *, kill_on_exit: bool = False, current_directory: str | None = None) -> DebugSession:
+def launch(
+    command,
+    *,
+    kill_on_exit: bool = False,
+    current_directory: str | None = None,
+    follow_children: bool = False,
+    dump_on_exception: str | None = None,
+) -> DebugSession:
     process = Process(0)
-    session = DebugSession(process, kill_on_exit=kill_on_exit)
+    session = DebugSession(
+        process,
+        kill_on_exit=kill_on_exit,
+        follow_children=follow_children,
+        dump_on_exception=dump_on_exception,
+    )
     session._created_by_launch = True
     session._launch_command = command
     session._launch_directory = current_directory

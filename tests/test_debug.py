@@ -211,7 +211,7 @@ class DebugSessionTests(unittest.TestCase):
         self.assertTrue(bp.deferred)
         self.assertIs(self.session.breakpoints.find(name="deferred"), bp)
 
-    def test_wow64_rejected_when_available(self):
+    def test_wow64_launch_when_available(self):
         candidates = [
             Path(r"C:\Windows\SysWOW64\notepad.exe"),
             Path(r"C:\Windows\SysWOW64\cmd.exe"),
@@ -219,8 +219,37 @@ class DebugSessionTests(unittest.TestCase):
         target = next((path for path in candidates if path.exists()), None)
         if target is None:
             self.skipTest("no WoW64 binary available")
-        with self.assertRaises(DebuggerError):
-            self.session = launch([str(target)], kill_on_exit=True)
+        self.session = launch([str(target)], kill_on_exit=True)
+        self.assertTrue(self.session.process.wow64)
+        self.assertEqual(self.session.process.memory.read(self.session.process.image_base, 2), b"MZ")
+        thread = next(iter(self.session.process.threads.values()))
+        context = thread.get_context()
+        self.assertGreater(context.rip, 0)
+        self.assertGreater(context.rsp, 0)
+
+    def test_stack_disassembly_and_dump(self):
+        self.session = launch([sys.executable, "-c", CHILD_SLEEP], kill_on_exit=True)
+        thread = next(iter(self.session.process.threads.values()))
+        frames = thread.stack()
+        self.assertGreaterEqual(len(frames), 1)
+        self.assertTrue(frames[0].module)
+        decoded = self.session.process.disassemble(self.session.process.resolve("ntdll.dll!NtClose"), 1)
+        self.assertTrue(decoded[0].text)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "session.dmp"
+            self.session.dump(path)
+            self.assertTrue(path.exists())
+            self.assertGreater(path.stat().st_size, 0)
+
+    def test_follow_children_records_child(self):
+        code = (
+            "import subprocess, sys, time; "
+            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(3)']); "
+            "time.sleep(3)"
+        )
+        self.session = launch([sys.executable, "-c", code], kill_on_exit=True, follow_children=True)
+        run_until(self.session, lambda: len(self.session.children) >= 1, timeout=5)
+        self.assertGreaterEqual(len(self.session.children), 1)
 
 
 class AttachGuardTests(unittest.TestCase):

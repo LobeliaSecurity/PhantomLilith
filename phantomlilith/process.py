@@ -342,6 +342,18 @@ class Thread:
         return self.teb_base
 
     def get_context(self, flags: int | None = None) -> CpuContext:
+        if self.process.wow64:
+            from phantomlilith.structs.context import AlignedWow64Context, WOW64_CONTEXT
+
+            aligned = AlignedWow64Context()
+            aligned.context.ContextFlags = flags if flags and flags < 0x00100000 else 0x0001003F
+            check_bool(
+                kernel32.kernel32.Wow64GetThreadContext(self.handle, ctypes.byref(aligned.context)),
+                "Wow64GetThreadContext",
+            )
+            cpu = CpuContext.from_wow64(aligned.context)
+            cpu._aligned = aligned
+            return cpu
         aligned = AlignedContext()
         aligned.context.ContextFlags = flags or ContextFlags.CONTEXT_ALL
         check_bool(
@@ -353,11 +365,21 @@ class Thread:
         return cpu
 
     def set_context(self, context: CpuContext | AlignedContext) -> None:
+        if self.process.wow64:
+            raw = context.to_wow64() if isinstance(context, CpuContext) else context.context
+            check_bool(
+                kernel32.kernel32.Wow64SetThreadContext(self.handle, ctypes.byref(raw)),
+                "Wow64SetThreadContext",
+            )
+            return
         raw = context.raw if isinstance(context, CpuContext) else context.context
         check_bool(
             kernel32.kernel32.SetThreadContext(self.handle, ctypes.byref(raw)),
             "SetThreadContext",
         )
+
+    def stack(self, max_frames: int = 64):
+        return self.process.symbols().stack(self, max_frames=max_frames)
 
     @property
     def context(self) -> CpuContext:
@@ -402,6 +424,8 @@ class Process:
         self.memory.bind_process(self)
         self.peb = PebView(self)
         self._owns_handle = True
+        self.wow64 = False
+        self._symbols = None
 
     @property
     def handle(self) -> int:
@@ -427,7 +451,7 @@ class Process:
             handle = kernel32.open_process(PROCESS_READ_ACCESS, False, self.pid)
         self.attach_handle(handle, owns=True)
         self.refresh_identity()
-        self.ensure_native_64bit()
+        self.detect_wow64()
         self.refresh_peb()
         self.refresh_modules()
         self.memory.refresh()
@@ -447,16 +471,54 @@ class Process:
         elif not self.name:
             self.name = f"pid_{self.pid}"
 
-    def ensure_native_64bit(self) -> None:
+    def detect_wow64(self) -> bool:
         wow64 = ctypes.wintypes.BOOL()
         check_bool(
             kernel32.kernel32.IsWow64Process(self.handle, ctypes.byref(wow64)),
             "IsWow64Process",
         )
-        if wow64.value:
-            raise DebuggerError("WoW64 / 32-bit processes are not supported")
+        self.wow64 = bool(wow64.value)
+        return self.wow64
+
+    def ensure_native_64bit(self) -> None:
+        self.detect_wow64()
+
+    def symbols(self):
+        from phantomlilith.symbols import SymbolSession
+
+        if self._symbols is None:
+            self._symbols = SymbolSession(self)
+        return self._symbols
+
+    def lookup(self, address: int):
+        return self.symbols().lookup(int(address))
+
+    def dump(self, path, *, full: bool = False):
+        from phantomlilith.dump import write_minidump
+
+        return write_minidump(self, path, full=full)
+
+    def disassemble(self, address: int, count: int = 8):
+        from phantomlilith.cpu import disassemble
+
+        items = []
+        cursor = int(address)
+        for _ in range(max(int(count), 1)):
+            data = self.memory.read(cursor, 16)
+            decoded = disassemble(data, address=cursor)
+            items.append(decoded)
+            cursor += max(decoded.length, 1)
+        return items
 
     def refresh_peb(self) -> None:
+        if self.wow64:
+            try:
+                self.peb_address = ntdll.query_wow64_peb(self.handle)
+            except Exception as exc:
+                logger.debug("WoW64 PEB query failed: %s", exc)
+                self.peb_address = None
+            self.peb.invalidate()
+            return
         info = ntdll.query_process_basic_information(self.handle)
         self.peb_address = int(info.PebBaseAddress or 0) or None
         self.peb.invalidate()
@@ -469,9 +531,12 @@ class Process:
     def refresh_modules(self) -> dict[str, Module]:
         modules: dict[str, Module] = {}
         try:
-            handles = psapi.enum_process_modules(
-                self.handle, EnumProcessModulesFilterFlag.LIST_MODULES_64BIT
+            flag = (
+                EnumProcessModulesFilterFlag.LIST_MODULES_ALL
+                if self.wow64
+                else EnumProcessModulesFilterFlag.LIST_MODULES_64BIT
             )
+            handles = psapi.enum_process_modules(self.handle, flag)
         except Win32Error as exc:
             logger.debug("EnumProcessModulesEx failed: %s", exc)
             handles = []
@@ -579,18 +644,56 @@ class Process:
         text = spec.strip()
         if "!" in text:
             module_name, export_name = text.split("!", 1)
-            return self.modules[module_name.lower()].export(export_name)
+            try:
+                return self.modules[module_name.lower()].export(export_name)
+            except Exception:
+                resolved = self._resolve_symbol(text)
+                if resolved is not None:
+                    return resolved
+                resolved = self._resolve_symbol(export_name)
+                if resolved is not None:
+                    return resolved
+                raise
         if "+" in text:
             module_name, offset = text.split("+", 1)
             return self.modules[module_name.lower()].offset(int(offset, 0))
         if text.lower().startswith("0x") or text.isdigit():
             return int(text, 0)
+        if "!" in text:
+            raise DebuggerError(f"cannot resolve address: {spec}")
+        resolved = self._resolve_symbol(text)
+        if resolved is not None:
+            return resolved
         raise DebuggerError(f"cannot resolve address: {spec}")
+
+    def _resolve_symbol(self, name: str) -> int | None:
+        try:
+            session = self.symbols()
+            if not session.ensure():
+                return None
+            from phantomlilith.api import dbghelp
+            from phantomlilith.structs.dbghelp import MAX_SYM_NAME, SYMBOL_INFO
+
+            symbol = SYMBOL_INFO()
+            symbol.SizeOfStruct = 88
+            symbol.MaxNameLen = MAX_SYM_NAME
+            encoded = name.encode("utf-8")
+            if dbghelp.dbghelp.SymFromName(self.handle, encoded, ctypes.byref(symbol)):
+                return int(symbol.Address)
+        except Exception as exc:
+            logger.debug("symbol resolve failed for %s: %s", name, exc)
+        return None
 
     def close(self) -> None:
         for thread in list(self.threads.values()):
             thread.close()
         self.threads.clear()
+        if self._symbols is not None:
+            try:
+                self._symbols.close()
+            except Exception:
+                pass
+            self._symbols = None
         if self._handle and self._owns_handle:
             self._handle.close()
         self._handle = None

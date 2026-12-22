@@ -70,6 +70,28 @@ class XmmRegister:
         self.low = raw.value
 
 
+_WOW64_FIELDS = {
+    "eax": "Eax",
+    "ecx": "Ecx",
+    "edx": "Edx",
+    "ebx": "Ebx",
+    "esp": "Esp",
+    "ebp": "Ebp",
+    "esi": "Esi",
+    "edi": "Edi",
+    "eip": "Eip",
+    "rax": "Eax",
+    "rcx": "Ecx",
+    "rdx": "Edx",
+    "rbx": "Ebx",
+    "rsp": "Esp",
+    "rbp": "Ebp",
+    "rsi": "Esi",
+    "rdi": "Edi",
+    "rip": "Eip",
+}
+
+
 class CpuContext:
     """Friendly wrapper around an AMD64 CONTEXT."""
 
@@ -82,18 +104,43 @@ class CpuContext:
         else:
             self._aligned = None
             self.raw = raw
+        self._wow64 = None
+
+    @classmethod
+    def from_wow64(cls, raw) -> "CpuContext":
+        cpu = cls.__new__(cls)
+        cpu._aligned = None
+        cpu.raw = raw
+        cpu._wow64 = raw
+        return cpu
+
+    def to_wow64(self):
+        if self._wow64 is None:
+            raise AttributeError("context is not a WoW64 context")
+        return self._wow64
 
     def __getattr__(self, name: str):
-        field = _GPR_FIELDS.get(name.lower())
+        lowered = name.lower()
+        if getattr(self, "_wow64", None) is not None:
+            field = _WOW64_FIELDS.get(lowered)
+            if field:
+                return int(getattr(self._wow64, field))
+        field = _GPR_FIELDS.get(lowered)
         if field:
             return int(getattr(self.raw, field))
         raise AttributeError(name)
 
     def __setattr__(self, name: str, value) -> None:
-        if name in {"_aligned", "raw"}:
+        if name in {"_aligned", "raw", "_wow64"}:
             super().__setattr__(name, value)
             return
-        field = _GPR_FIELDS.get(name.lower())
+        lowered = name.lower()
+        if getattr(self, "_wow64", None) is not None:
+            field = _WOW64_FIELDS.get(lowered)
+            if field:
+                setattr(self._wow64, field, int(value) & 0xFFFFFFFF)
+                return
+        field = _GPR_FIELDS.get(lowered)
         if field:
             setattr(self.raw, field, int(value) & 0xFFFFFFFFFFFFFFFF)
             return
@@ -122,6 +169,144 @@ class CpuContext:
         return f"CpuContext(rip=0x{self.rip:X}, rax=0x{self.rax:X}, rsp=0x{self.rsp:X})"
 
 
+_REG64 = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]
+_JCC = {
+    0x70: "jo", 0x71: "jno", 0x72: "jb", 0x73: "jae", 0x74: "je", 0x75: "jne",
+    0x76: "jbe", 0x77: "ja", 0x78: "js", 0x79: "jns", 0x7A: "jp", 0x7B: "jnp",
+    0x7C: "jl", 0x7D: "jge", 0x7E: "jle", 0x7F: "jg",
+}
+_ALU = {0: "add", 1: "or", 2: "adc", 3: "sbb", 4: "and", 5: "sub", 6: "xor", 7: "cmp"}
+
+
+def _fmt_reg(index: int, rex_b: bool = False) -> str:
+    return _REG64[index + (8 if rex_b else 0)]
+
+
+def disassemble(data: bytes, *, address: int = 0) -> DecodedInstruction:
+    decoded = decode_x64(data)
+    text, mnemonic, op_str = _format_instruction(data[: decoded.length], decoded, address)
+    decoded.mnemonic = mnemonic
+    decoded.op_str = op_str
+    decoded.text = text
+    decoded.address = int(address)
+    decoded.bytes = data[: decoded.length]
+    return decoded
+
+
+def _format_instruction(data: bytes, decoded: DecodedInstruction, address: int) -> tuple[str, str, str]:
+    if not data:
+        return "db 0x00", "db", "0x00"
+    i, _op16, _addr16, rex_w = _skip_prefixes(data)
+    rex = 0
+    for b in data[:i]:
+        if 0x40 <= b <= 0x4F:
+            rex = b
+    rex_b = bool(rex & 0x01)
+    rex_r = bool(rex & 0x04)
+    if i >= len(data):
+        raw = " ".join(f"{b:02X}" for b in data)
+        return f"db {raw}", "db", raw
+    op = data[i]
+    rest = data[i + 1 :]
+    mnemonic = None
+    op_str = ""
+    if op == 0x90:
+        mnemonic = "nop"
+    elif op == 0xC3:
+        mnemonic = "ret"
+    elif op == 0xCC:
+        mnemonic = "int3"
+    elif 0x50 <= op <= 0x57:
+        mnemonic, op_str = "push", _fmt_reg(op - 0x50, rex_b)
+    elif 0x58 <= op <= 0x5F:
+        mnemonic, op_str = "pop", _fmt_reg(op - 0x58, rex_b)
+    elif op == 0xE8 and len(rest) >= 4:
+        rel = int.from_bytes(rest[:4], "little", signed=True)
+        mnemonic, op_str = "call", f"0x{(address + decoded.length + rel) & 0xFFFFFFFFFFFFFFFF:X}"
+    elif op == 0xE9 and len(rest) >= 4:
+        rel = int.from_bytes(rest[:4], "little", signed=True)
+        mnemonic, op_str = "jmp", f"0x{(address + decoded.length + rel) & 0xFFFFFFFFFFFFFFFF:X}"
+    elif op == 0xEB and rest:
+        rel = int.from_bytes(rest[:1], "little", signed=True)
+        mnemonic, op_str = "jmp", f"0x{(address + decoded.length + rel) & 0xFFFFFFFFFFFFFFFF:X}"
+    elif op in _JCC and rest:
+        rel = int.from_bytes(rest[:1], "little", signed=True)
+        mnemonic, op_str = _JCC[op], f"0x{(address + decoded.length + rel) & 0xFFFFFFFFFFFFFFFF:X}"
+    elif op == 0x0F and rest and 0x80 <= rest[0] <= 0x8F and len(rest) >= 5:
+        rel = int.from_bytes(rest[1:5], "little", signed=True)
+        mnemonic = _JCC.get(0x70 + (rest[0] - 0x80), "jcc")
+        op_str = f"0x{(address + decoded.length + rel) & 0xFFFFFFFFFFFFFFFF:X}"
+    elif 0xB8 <= op <= 0xBF:
+        size = 8 if rex_w else 4
+        if len(rest) >= size:
+            imm = int.from_bytes(rest[:size], "little")
+            mnemonic, op_str = "mov", f"{_fmt_reg(op - 0xB8, rex_b)}, 0x{imm:X}"
+    elif op in {0x89, 0x8B, 0x8D, 0x31, 0x33, 0x01, 0x03, 0x29, 0x2B, 0x39, 0x3B, 0x85} and rest:
+        mnemonic, op_str = _format_modrm(op, rest, rex_r, rex_b, address, decoded.length)
+    elif op in {0x83, 0x81} and rest:
+        mnemonic, op_str = _format_alu_imm(op, rest, rex_b)
+    if mnemonic is None:
+        raw = " ".join(f"{b:02X}" for b in data)
+        return f"db {raw}", "db", raw
+    text = mnemonic if not op_str else f"{mnemonic} {op_str}"
+    return text, mnemonic, op_str
+
+
+def _format_modrm(op: int, rest: bytes, rex_r: bool, rex_b: bool, address: int, length: int) -> tuple[str, str]:
+    modrm = rest[0]
+    mod = modrm >> 6
+    reg = ((modrm >> 3) & 7) + (8 if rex_r else 0)
+    rm = (modrm & 7) + (8 if rex_b else 0)
+    names = {
+        0x89: "mov",
+        0x8B: "mov",
+        0x8D: "lea",
+        0x31: "xor",
+        0x33: "xor",
+        0x01: "add",
+        0x03: "add",
+        0x29: "sub",
+        0x2B: "sub",
+        0x39: "cmp",
+        0x3B: "cmp",
+        0x85: "test",
+    }
+    mnemonic = names[op]
+    dest_is_reg = op in {0x8B, 0x8D, 0x03, 0x2B, 0x33, 0x3B}
+    if mod == 3:
+        left = _REG64[reg] if dest_is_reg or op == 0x85 else _REG64[rm]
+        right = _REG64[rm] if dest_is_reg or op == 0x85 else _REG64[reg]
+        if op == 0x85:
+            return mnemonic, f"{_REG64[rm]}, {_REG64[reg]}"
+        return mnemonic, f"{left}, {right}"
+    if mod == 0 and (modrm & 7) == 5 and len(rest) >= 5:
+        disp = int.from_bytes(rest[1:5], "little", signed=True)
+        target = (address + length + disp) & 0xFFFFFFFFFFFFFFFF
+        mem = f"[0x{target:X}]"
+        if dest_is_reg:
+            return mnemonic, f"{_REG64[reg]}, {mem}"
+        return mnemonic, f"{mem}, {_REG64[reg]}"
+    mem = f"[{_REG64[rm]}]"
+    if dest_is_reg:
+        return mnemonic, f"{_REG64[reg]}, {mem}"
+    return mnemonic, f"{mem}, {_REG64[reg]}"
+
+
+def _format_alu_imm(op: int, rest: bytes, rex_b: bool) -> tuple[str, str]:
+    modrm = rest[0]
+    digit = (modrm >> 3) & 7
+    rm = (modrm & 7) + (8 if rex_b else 0)
+    mnemonic = _ALU.get(digit, "alu")
+    if (modrm >> 6) == 3:
+        if op == 0x83 and len(rest) >= 2:
+            imm = int.from_bytes(rest[1:2], "little", signed=True)
+            return mnemonic, f"{_REG64[rm]}, 0x{imm & 0xFF:X}"
+        if op == 0x81 and len(rest) >= 5:
+            imm = int.from_bytes(rest[1:5], "little")
+            return mnemonic, f"{_REG64[rm]}, 0x{imm:X}"
+    return mnemonic, _REG64[rm]
+
+
 PREFIXES = {
     0xF0,
     0xF2,
@@ -145,6 +330,11 @@ class DecodedInstruction:
     is_jump: bool
     mem_access: str | None = None
     relative_target: int | None = None
+    mnemonic: str | None = None
+    op_str: str | None = None
+    text: str | None = None
+    address: int = 0
+    bytes: bytes = b""
 
 
 def _modrm_len(data: bytes, offset: int, address_size_16: bool = False) -> int:

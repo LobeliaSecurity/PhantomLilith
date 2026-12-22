@@ -13,6 +13,7 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 HANDLE = ctypes.c_void_p
 BOOL = ctypes.wintypes.BOOL
 DWORD = ctypes.wintypes.DWORD
+UINT = ctypes.wintypes.UINT
 SIZE_T = ctypes.c_size_t
 LPCVOID = ctypes.c_void_p
 LPVOID = ctypes.c_void_p
@@ -203,6 +204,35 @@ kernel32.Heap32First.restype = BOOL
 
 kernel32.Heap32Next.argtypes = [ctypes.POINTER(HEAPENTRY32)]
 kernel32.Heap32Next.restype = BOOL
+
+kernel32.GlobalAlloc.argtypes = [UINT, SIZE_T]
+kernel32.GlobalAlloc.restype = HANDLE
+
+kernel32.GlobalLock.argtypes = [HANDLE]
+kernel32.GlobalLock.restype = LPVOID
+
+kernel32.GlobalUnlock.argtypes = [HANDLE]
+kernel32.GlobalUnlock.restype = BOOL
+
+kernel32.GlobalFree.argtypes = [HANDLE]
+kernel32.GlobalFree.restype = HANDLE
+
+kernel32.CreateFileW.argtypes = [
+    LPCWSTR,
+    DWORD,
+    DWORD,
+    ctypes.c_void_p,
+    DWORD,
+    DWORD,
+    HANDLE,
+]
+kernel32.CreateFileW.restype = HANDLE
+
+kernel32.Wow64GetThreadContext.argtypes = [HANDLE, ctypes.c_void_p]
+kernel32.Wow64GetThreadContext.restype = BOOL
+
+kernel32.Wow64SetThreadContext.argtypes = [HANDLE, ctypes.c_void_p]
+kernel32.Wow64SetThreadContext.restype = BOOL
 
 
 def close_handle(handle: int) -> None:

@@ -43,6 +43,9 @@ class MemoryMapTests(unittest.TestCase):
         self.assertEqual(self.process.memory.read(ntdll.base, 2), b"MZ")
         self.assertTrue(ntdll.pe().sections)
         self.assertEqual(ntdll.export("ntclose"), close)
+        kernel32 = self.process.modules["kernel32.dll"].pe()
+        self.assertGreater(len(kernel32.imports()), 0)
+        self.assertGreater(len(kernel32.relocations()), 0)
 
     def test_search_aob_max_hits_and_rescan(self):
         self.process.memory.write(self.address, b"XXXX")

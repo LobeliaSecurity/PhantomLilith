@@ -44,6 +44,19 @@ def query_process_basic_information(process: int) -> PROCESS_BASIC_INFORMATION:
     return info
 
 
+def query_wow64_peb(process: int) -> int | None:
+    peb = ctypes.c_ulonglong(0)
+    status = ntdll.NtQueryInformationProcess(
+        process,
+        26,
+        ctypes.byref(peb),
+        ctypes.sizeof(peb),
+        None,
+    )
+    check_ntstatus(status, "NtQueryInformationProcess")
+    return int(peb.value) or None
+
+
 def query_thread_basic_information(thread: int) -> THREAD_BASIC_INFORMATION:
     info = THREAD_BASIC_INFORMATION()
     status = ntdll.NtQueryInformationThread(

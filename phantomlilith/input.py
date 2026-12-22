@@ -177,6 +177,9 @@ def _to_screen(hwnd: int | None, x: int, y: int, *, screen: bool) -> tuple[int, 
 
 def activate_window(hwnd: int) -> None:
     handle = require_window(hwnd)
+    foreground = int(user32.user32.GetForegroundWindow() or 0)
+    if foreground == handle and not user32.user32.IsIconic(handle):
+        return
     if user32.user32.IsIconic(handle):
         user32.user32.ShowWindow(handle, ShowWindowCommands.SW_RESTORE)
     else:
@@ -349,7 +352,7 @@ def type_text(
     text: str,
     *,
     activate: bool = True,
-    interval: float = 0.01,
+    interval: float = 0.005,
 ) -> None:
     _prepare(target, activate=activate and target is not None)
     for char in text:

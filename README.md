@@ -110,7 +110,22 @@ window.type_text("hello")
 window.hotkey("ctrl", "s")
 ```
 
-GDI capture can return a black image for some hardware-accelerated windows. `SendInput` moves the real cursor and focus, so keep the desktop free while a test is running.
+Wait for a window, capture with DXGI fallback, and inspect a stopped thread:
+
+```python
+window = phantomlilith.wait_window(title="Notepad", timeout=5)
+window.wait_pixel_change(timeout=3)
+frame = phantomlilith.screenshot(hwnd=window.hwnd, backend="auto")
+frame.save("notepad.png")
+
+thread = next(iter(session.process.threads.values()))
+for frame in thread.stack():
+    print(frame)
+print(session.process.disassemble(thread.context.rip, 4)[0].text)
+session.dump("crash.dmp")
+```
+
+GDI capture can return a black image for some hardware-accelerated windows. `backend="auto"` tries DXGI Desktop Duplication first. `SendInput` moves the real cursor and focus, so keep the desktop free while a test is running.
 
 
 ## Why a pure Python debugger?
