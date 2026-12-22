@@ -60,6 +60,21 @@ from phantomlilith.structs.process import (
     THREAD_BASIC_INFORMATION,
     UNICODE_STRING,
 )
+from phantomlilith.structs.gui import (
+    BITMAPINFO,
+    BITMAPINFOHEADER,
+    HARDWAREINPUT,
+    INPUT,
+    INPUTUNION,
+    KEYBDINPUT,
+    MONITORINFO,
+    MONITORINFOEXW,
+    MOUSEINPUT,
+    POINT,
+    RECT,
+    RGBQUAD,
+    WINDOWPLACEMENT,
+)
 from phantomlilith.structs.token import LUID, LUID_AND_ATTRIBUTES, TOKEN_PRIVILEGES
 
 __all__ = [

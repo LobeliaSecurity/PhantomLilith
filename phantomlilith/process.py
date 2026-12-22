@@ -548,6 +548,33 @@ class Process:
         if thread:
             thread.close()
 
+    def windows(self, **kwargs):
+        from phantomlilith.window import list_windows
+
+        return list_windows(pid=self.pid, **kwargs)
+
+    def monitors(self):
+        from phantomlilith.window import list_monitors, monitor_from_window
+
+        related = []
+        seen = set()
+        for window in self.windows(visible_only=False):
+            try:
+                monitor = monitor_from_window(window.hwnd)
+            except Exception:
+                continue
+            if monitor.handle in seen:
+                continue
+            seen.add(monitor.handle)
+            related.append(monitor)
+        return related or list_monitors()
+
+    def screenshot(self, **kwargs):
+        from phantomlilith.capture import screenshot
+
+        kwargs.setdefault("pid", self.pid)
+        return screenshot(**kwargs)
+
     def resolve(self, spec: str) -> int:
         text = spec.strip()
         if "!" in text:

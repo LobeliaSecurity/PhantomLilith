@@ -259,3 +259,187 @@ STARTUPINFO_FLAGS = DefineUtilClass(
 SE_DEBUG_NAME = "SeDebugPrivilege"
 PAGE_SIZE = 0x1000
 CONTEXT_ALIGNMENT = 16
+
+GuiRasterOp = DefineUtilClass(
+    DefineMapping(
+        {
+            "SRCCOPY": 0x00CC0020,
+            "CAPTUREBLT": 0x40000000,
+        }
+    )
+)
+
+PrintWindowFlags = DefineUtilClass(
+    DefineMapping(
+        {
+            "PW_CLIENTONLY": 0x00000001,
+            "PW_RENDERFULLCONTENT": 0x00000002,
+        }
+    )
+)
+
+SystemMetrics = DefineUtilClass(
+    DefineMapping(
+        {
+            "SM_CXSCREEN": 0,
+            "SM_CYSCREEN": 1,
+            "SM_XVIRTUALSCREEN": 76,
+            "SM_YVIRTUALSCREEN": 77,
+            "SM_CXVIRTUALSCREEN": 78,
+            "SM_CYVIRTUALSCREEN": 79,
+            "SM_CMONITORS": 80,
+        }
+    )
+)
+
+MonitorFlags = DefineUtilClass(
+    DefineMapping(
+        {
+            "MONITORINFOF_PRIMARY": 0x00000001,
+            "MONITOR_DEFAULTTONULL": 0x00000000,
+            "MONITOR_DEFAULTTOPRIMARY": 0x00000001,
+            "MONITOR_DEFAULTTONEAREST": 0x00000002,
+        }
+    )
+)
+
+ShowWindowCommands = DefineUtilClass(
+    DefineMapping(
+        {
+            "SW_HIDE": 0,
+            "SW_SHOWNORMAL": 1,
+            "SW_SHOWMINIMIZED": 2,
+            "SW_SHOWMAXIMIZED": 3,
+            "SW_SHOWNOACTIVATE": 4,
+            "SW_SHOW": 5,
+            "SW_MINIMIZE": 6,
+            "SW_SHOWMINNOACTIVE": 7,
+            "SW_SHOWNA": 8,
+            "SW_RESTORE": 9,
+        }
+    )
+)
+
+DibColors = DefineUtilClass(
+    DefineMapping(
+        {
+            "DIB_RGB_COLORS": 0,
+            "DIB_PAL_COLORS": 1,
+            "BI_RGB": 0,
+        }
+    )
+)
+
+InputTypes = DefineUtilClass(
+    DefineMapping(
+        {
+            "INPUT_MOUSE": 0,
+            "INPUT_KEYBOARD": 1,
+            "INPUT_HARDWARE": 2,
+        }
+    )
+)
+
+MouseEventFlags = DefineUtilClass(
+    DefineMapping(
+        {
+            "MOUSEEVENTF_MOVE": 0x0001,
+            "MOUSEEVENTF_LEFTDOWN": 0x0002,
+            "MOUSEEVENTF_LEFTUP": 0x0004,
+            "MOUSEEVENTF_RIGHTDOWN": 0x0008,
+            "MOUSEEVENTF_RIGHTUP": 0x0010,
+            "MOUSEEVENTF_MIDDLEDOWN": 0x0020,
+            "MOUSEEVENTF_MIDDLEUP": 0x0040,
+            "MOUSEEVENTF_XDOWN": 0x0080,
+            "MOUSEEVENTF_XUP": 0x0100,
+            "MOUSEEVENTF_WHEEL": 0x0800,
+            "MOUSEEVENTF_HWHEEL": 0x1000,
+            "MOUSEEVENTF_MOVE_NOCOALESCE": 0x2000,
+            "MOUSEEVENTF_VIRTUALDESK": 0x4000,
+            "MOUSEEVENTF_ABSOLUTE": 0x8000,
+        }
+    )
+)
+
+KeyEventFlags = DefineUtilClass(
+    DefineMapping(
+        {
+            "KEYEVENTF_EXTENDEDKEY": 0x0001,
+            "KEYEVENTF_KEYUP": 0x0002,
+            "KEYEVENTF_UNICODE": 0x0004,
+            "KEYEVENTF_SCANCODE": 0x0008,
+        }
+    )
+)
+
+VirtualKeys = DefineUtilClass(
+    DefineMapping(
+        {
+            "VK_LBUTTON": 0x01,
+            "VK_RBUTTON": 0x02,
+            "VK_CANCEL": 0x03,
+            "VK_MBUTTON": 0x04,
+            "VK_BACK": 0x08,
+            "VK_TAB": 0x09,
+            "VK_CLEAR": 0x0C,
+            "VK_RETURN": 0x0D,
+            "VK_SHIFT": 0x10,
+            "VK_CONTROL": 0x11,
+            "VK_MENU": 0x12,
+            "VK_PAUSE": 0x13,
+            "VK_CAPITAL": 0x14,
+            "VK_ESCAPE": 0x1B,
+            "VK_SPACE": 0x20,
+            "VK_PRIOR": 0x21,
+            "VK_NEXT": 0x22,
+            "VK_END": 0x23,
+            "VK_HOME": 0x24,
+            "VK_LEFT": 0x25,
+            "VK_UP": 0x26,
+            "VK_RIGHT": 0x27,
+            "VK_DOWN": 0x28,
+            "VK_SNAPSHOT": 0x2C,
+            "VK_INSERT": 0x2D,
+            "VK_DELETE": 0x2E,
+            "VK_LWIN": 0x5B,
+            "VK_RWIN": 0x5C,
+            "VK_NUMPAD0": 0x60,
+            "VK_NUMPAD1": 0x61,
+            "VK_NUMPAD2": 0x62,
+            "VK_NUMPAD3": 0x63,
+            "VK_NUMPAD4": 0x64,
+            "VK_NUMPAD5": 0x65,
+            "VK_NUMPAD6": 0x66,
+            "VK_NUMPAD7": 0x67,
+            "VK_NUMPAD8": 0x68,
+            "VK_NUMPAD9": 0x69,
+            "VK_MULTIPLY": 0x6A,
+            "VK_ADD": 0x6B,
+            "VK_SUBTRACT": 0x6D,
+            "VK_DECIMAL": 0x6E,
+            "VK_DIVIDE": 0x6F,
+            "VK_F1": 0x70,
+            "VK_F2": 0x71,
+            "VK_F3": 0x72,
+            "VK_F4": 0x73,
+            "VK_F5": 0x74,
+            "VK_F6": 0x75,
+            "VK_F7": 0x76,
+            "VK_F8": 0x77,
+            "VK_F9": 0x78,
+            "VK_F10": 0x79,
+            "VK_F11": 0x7A,
+            "VK_F12": 0x7B,
+            "VK_LSHIFT": 0xA0,
+            "VK_RSHIFT": 0xA1,
+            "VK_LCONTROL": 0xA2,
+            "VK_RCONTROL": 0xA3,
+            "VK_LMENU": 0xA4,
+            "VK_RMENU": 0xA5,
+        }
+    )
+)
+
+CCHDEVICENAME = 32
+WHEEL_DELTA = 120
+DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4

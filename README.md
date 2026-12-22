@@ -82,6 +82,36 @@ session.run()
 print(session.last_event.extra.get("old_value"), session.last_event.extra.get("new_value"))
 ```
 
+Window geometry, screenshots, and local frame capture:
+
+```python
+import phantomlilith
+
+for monitor in phantomlilith.list_monitors():
+    print(monitor.index, monitor.device, monitor.monitor_rect)
+
+proc = phantomlilith.find_process("notepad.exe")
+with phantomlilith.open_process(proc.pid) as process:
+    window = process.windows()[0]
+    print(window.title, window.window_rect, window.client_rect)
+    frame = window.screenshot()
+    frame.save("notepad.bmp")
+
+for frame in phantomlilith.stream_frames(monitor=0, fps=5, max_frames=10):
+    frame.save(f"frame_{frame.index:04d}.bmp")
+```
+
+Mouse and keyboard input for UI test automation. Coordinates are client-area relative by default:
+
+```python
+window.activate()
+window.click(40, 40)
+window.type_text("hello")
+window.hotkey("ctrl", "s")
+```
+
+GDI capture can return a black image for some hardware-accelerated windows. `SendInput` moves the real cursor and focus, so keep the desktop free while a test is running.
+
 
 ## Why a pure Python debugger?
 

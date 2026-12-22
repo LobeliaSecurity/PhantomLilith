@@ -6,6 +6,7 @@ from phantomlilith.structs.context import CONTEXT
 from phantomlilith.structs.debug import CREATE_PROCESS_DEBUG_INFO, CREATE_THREAD_DEBUG_INFO, DEBUG_EVENT, RIP_INFO
 from phantomlilith.structs.memory import MEMORY_BASIC_INFORMATION
 from phantomlilith.structs.pe import IMAGE_DOS_HEADER, IMAGE_NT_HEADERS64
+from phantomlilith.structs.gui import INPUT, MONITORINFOEXW, RECT, WINDOWPLACEMENT
 from phantomlilith.structs.peb import PEB, TEB
 from phantomlilith.structs.process import PROCESS_BASIC_INFORMATION, STARTUPINFOW
 
@@ -38,6 +39,15 @@ class StructLayoutTests(unittest.TestCase):
         self.assertEqual(IMAGE_DOS_HEADER.e_lfanew.offset, 0x3C)
         self.assertEqual(ctypes.sizeof(IMAGE_NT_HEADERS64), 264)
         self.assertTrue(hasattr(structs, "MODULEINFO"))
+
+    def test_gui_structs(self):
+        self.assertEqual(ctypes.sizeof(RECT), 16)
+        self.assertEqual(ctypes.sizeof(WINDOWPLACEMENT), 44)
+        self.assertEqual(ctypes.sizeof(MONITORINFOEXW), 104)
+        self.assertEqual(ctypes.sizeof(INPUT), 40)
+        self.assertEqual(INPUT.union.offset, 8)
+        self.assertTrue(hasattr(structs, "INPUT"))
+        self.assertTrue(hasattr(structs, "RECT"))
 
 
 if __name__ == "__main__":
