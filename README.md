@@ -1,96 +1,71 @@
 # PhantomLilith
 
-Windows-64bit user mode debugger using Python standard library and libraries written purely in Python
+Windows 64-bit user-mode debugger implemented with the Python standard library and ctypes.
 
-now 0.0.0 - alpha
-
-<div align="center">
-
-![](https://user-images.githubusercontent.com/31212444/206206394-0ac5fe00-369d-442c-8824-6b214c62d0aa.png)
-
-</div>
+Current version: 0.1.0
 
 ## Installation
-
-Install PhantomLilith with pip
 
 ```bash
 pip install git+https://github.com/LobeliaSecurity/PhantomLilith.git
 ```
 
-## Example / 0.0.0
+## Example
 
 ```python
 import phantomlilith
-import ctypes
-import re
 
-# SoftwareBreakpointInjector : injector using [int3]
-injector = phantomlilith.injector.SoftwareBreakpointInjector()
-# MemoryWalker : wrapper for memory operations. read, write, writeHistory, undo all changes
-memoryWalker = phantomlilith.walker.MemoryWalker()
+def on_hit(event):
+    cpu = event.context
+    print(f"hit {event.breakpoint.name} rip={cpu.rip:#x} rax={cpu.rax:#x}")
+    cpu.rax += 1
 
-# {executable file name:[{"PID":pid}, ... ]}
-# yup, we think return JSON-able object are not good idea for (method) getProcessList...
-pid = phantomlilith.modules.util.getProcessList()[
-    "process.exe"
-][0]["PID"]
-
-memoryWalker.openProcess(pid)
-
-########################################################################
-# MemoryWalker.moduleInformations -> MODULEINFO.getDict() -> {
-#     "lpBaseOfDll", ctypes.c_void_p,
-#     "SizeOfImage", ctypes.c_void_p,
-#     "EntryPoint", ctypes.c_void_p,
-# }
-########################################################################
-memoryWalker.moduleInformations["d3d11.dll"].getDict()
-
-
-########################################################################
-# MemoryWalker has memory search method that read memory each call.
-# it's Not cool for multiple searches in the same area, same time.
-# so if this situation, We recommend you create search method like this.
-########################################################################
-# (method) read(read_address: int, read_length: int) -> bytes
-search_field = memoryWalker.read(
-    memoryWalker.processInformation.entryPoint, 0x2000000
-)
-def search(hex):
-    return [
-        x.start() + memoryWalker.processInformation.entryPoint
-        for x in re.finditer(
-            re.escape(bytes.fromhex(hex)),
-            search_field
-        )
-    ][0]
-########################################################################
-
-# .set(absolute address)
-@injector.set(
-    search("FF C9 89 8F 18 02 00 00 48 85 C0 75 0E 48 8B CF E8 2E C5 F6 01")
-)
-def ignoreSub(CPU):
-    # argment(CPU) is an CONTEXT structure
-    # https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-context
-    # The caller doesn't need the return value.
-    CPU.Rax += 1
-
-@injector.set(0x7FF7CDAC0000)
-def staticFloat(CPU):
-    CPU.u.struct.Xmm7.Low = ctypes.c_uint.from_buffer(
-        ctypes.c_float(10000.0)
-    ).value
-
-# run SoftwareBreakpointInjector
-injector.run(pid)
-
+proc = phantomlilith.find_process("notepad.exe")
+with phantomlilith.attach(proc.pid) as session:
+    ntdll = session.process.modules["ntdll.dll"]
+    session.breakpoints.software(ntdll.export("NtClose"), on_hit, name="NtClose")
+    session.run()
 ```
 
-## Why we needed purely Python debugger?
+Launch a process under the debugger:
 
-Our desire is to avoid messing up the development environment , without requiring a build for quick changes, Easy to Setup, Easy to Share, Avoid being detected by Windows Defender as much as possible for work.  
-And importantly, sysadmins usually don't care about having Python installed on your work computer.
+```python
+import sys
+import phantomlilith
 
-(The main reason is simply that we wanted to build our own debugger for fun.)
+with phantomlilith.launch([sys.executable, "-c", "import time; time.sleep(5)"]) as session:
+    print(session.process)
+    print(hex(session.process.resolve("ntdll.dll!NtClose")))
+    print(hex(session.process.resolve("ntdll.dll+0x1000")))
+    session.run()
+```
+
+Inspect a process without attaching a debugger:
+
+```python
+import os
+import phantomlilith
+
+with phantomlilith.open_process(os.getpid()) as process:
+    print(process.modules["ntdll.dll"])
+    print(process.peb.command_line)
+    print(process.memory.read(process.image_base, 2))
+    print(process.memory.search("4D 5A", start=process.image_base, size=2))
+```
+
+Search, rescan, and async helpers:
+
+```python
+import asyncio
+
+hits = process.memory.search(b"MZ", max_hits=8, executable=True)
+hits = process.memory.rescan(hits, compare="unchanged")
+hits = asyncio.run(process.memory.search_async("4D 5A ?? 00", max_hits=4))
+```
+
+
+## Why a pure Python debugger?
+
+The goal is a debugger that is easy to set up, easy to change, and easy to share, without a native build step.
+
+The main reason is simply that we wanted to build our own debugger.
