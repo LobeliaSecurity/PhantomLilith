@@ -5,6 +5,7 @@ from typing import Union
 
 from phantomlilith.api import user32
 from phantomlilith.defines import (
+    INPUT_EXTRA_INFO,
     InputTypes,
     KeyEventFlags,
     MouseEventFlags,
@@ -134,7 +135,7 @@ def _mouse_input(flags: int, *, dx: int = 0, dy: int = 0, data: int = 0) -> INPU
     event.union.mi.mouseData = int(data) & 0xFFFFFFFF
     event.union.mi.dwFlags = int(flags)
     event.union.mi.time = 0
-    event.union.mi.dwExtraInfo = 0
+    event.union.mi.dwExtraInfo = INPUT_EXTRA_INFO
     return event
 
 
@@ -145,7 +146,7 @@ def _key_input(vk: int, *, scan: int = 0, flags: int = 0) -> INPUT:
     event.union.ki.wScan = int(scan)
     event.union.ki.dwFlags = int(flags)
     event.union.ki.time = 0
-    event.union.ki.dwExtraInfo = 0
+    event.union.ki.dwExtraInfo = INPUT_EXTRA_INFO
     return event
 
 
@@ -211,7 +212,14 @@ def activate_window(hwnd: int) -> None:
     time.sleep(0.02)
 
 
+def _checkpoint() -> None:
+    from phantomlilith.input_guard import wait_if_paused
+
+    wait_if_paused()
+
+
 def _prepare(target: WindowLike | None, *, activate: bool) -> int | None:
+    _checkpoint()
     hwnd = _hwnd_of(target)
     if hwnd is not None and activate:
         activate_window(hwnd)
@@ -376,6 +384,7 @@ def type_text(
             user32.send_input(events)
         if interval:
             time.sleep(interval)
+        _checkpoint()
 
 
 def window_info(target: WindowLike) -> WindowInfo:

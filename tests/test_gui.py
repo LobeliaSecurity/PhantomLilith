@@ -1,11 +1,14 @@
+import asyncio
 import os
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 
 import phantomlilith
 from phantomlilith.errors import DebuggerError
+from phantomlilith.input_guard import active_guard
 from phantomlilith.process import open_process
 from phantomlilith.window import list_monitors, list_windows, window_from_hwnd
 
@@ -192,3 +195,79 @@ class WindowCaptureInputTests(unittest.TestCase):
         self.assertEqual(phantomlilith.get_clipboard_text(), "phantom-clip")
         waited = phantomlilith.wait_until(lambda: True, timeout=1)
         self.assertTrue(waited)
+
+    def test_input_guard_pause_resume_and_injected_input(self):
+        window = self.ui.window()
+        paused = []
+        resumed = []
+
+        def on_pause(event, gate):
+            paused.append(event)
+            frame = window.screenshot()
+            self.assertGreater(frame.width, 0)
+            self.assertTrue(gate.paused)
+
+        def on_resume(event, gate):
+            resumed.append(event)
+            self.assertFalse(gate.paused)
+
+        with phantomlilith.pause_on_user_input(
+            on_pause=on_pause,
+            on_resume=on_resume,
+            watch_mouse_move=False,
+        ) as guard:
+            phantomlilith.key(None, "shift")
+            time.sleep(0.1)
+            self.assertFalse(guard.paused)
+
+            blocked = threading.Event()
+            finished = threading.Event()
+
+            def worker():
+                blocked.set()
+                phantomlilith.key(None, "shift")
+                finished.set()
+
+            gate = guard.pause()
+            self.assertTrue(guard.paused)
+            thread = threading.Thread(target=worker)
+            thread.start()
+            self.assertTrue(blocked.wait(1.0))
+            time.sleep(0.15)
+            self.assertFalse(finished.is_set())
+            gate.then(lambda current: resumed.append(current.event))
+            gate.resume()
+            thread.join(timeout=2.0)
+            self.assertTrue(finished.is_set())
+            self.assertFalse(guard.paused)
+            deadline = time.time() + 1.0
+            while time.time() < deadline and len(paused) < 1:
+                time.sleep(0.02)
+            self.assertEqual(len(paused), 1)
+            self.assertGreaterEqual(len(resumed), 1)
+
+        self.assertIsNone(active_guard())
+
+    def test_input_guard_resume_when_and_promise(self):
+        ready = {"ok": False}
+
+        def resume_when(event, gate):
+            return ready["ok"]
+
+        with phantomlilith.pause_on_user_input(
+            resume_when=resume_when,
+            resume_interval=0.05,
+            watch_mouse_move=False,
+        ) as guard:
+            gate = guard.pause()
+            waiter = threading.Thread(target=gate.wait)
+            waiter.start()
+            time.sleep(0.12)
+            self.assertTrue(gate.paused)
+            ready["ok"] = True
+            waiter.join(timeout=2.0)
+            self.assertFalse(waiter.is_alive())
+            self.assertFalse(gate.paused)
+            asyncio.run(gate.wait_async(timeout=1.0))
+            with self.assertRaises(DebuggerError):
+                guard.wait_for_pause(timeout=0.05)

@@ -472,9 +472,57 @@ GlobalAllocFlags = DefineUtilClass(
     )
 )
 
+HookIds = DefineUtilClass(
+    DefineMapping(
+        {
+            "WH_KEYBOARD_LL": 13,
+            "WH_MOUSE_LL": 14,
+        }
+    )
+)
+
+LowLevelHookFlags = DefineUtilClass(
+    DefineMapping(
+        {
+            "LLKHF_INJECTED": 0x00000010,
+            "LLKHF_LOWER_IL_INJECTED": 0x00000002,
+            "LLMHF_INJECTED": 0x00000001,
+            "LLMHF_LOWER_IL_INJECTED": 0x00000002,
+        }
+    )
+)
+
+WindowMessages = DefineUtilClass(
+    DefineMapping(
+        {
+            "WM_QUIT": 0x0012,
+            "WM_KEYDOWN": 0x0100,
+            "WM_KEYUP": 0x0101,
+            "WM_SYSKEYDOWN": 0x0104,
+            "WM_SYSKEYUP": 0x0105,
+            "WM_MOUSEMOVE": 0x0200,
+            "WM_LBUTTONDOWN": 0x0201,
+            "WM_LBUTTONUP": 0x0202,
+            "WM_RBUTTONDOWN": 0x0204,
+            "WM_RBUTTONUP": 0x0205,
+            "WM_MBUTTONDOWN": 0x0207,
+            "WM_MBUTTONUP": 0x0208,
+            "WM_MOUSEWHEEL": 0x020A,
+            "WM_XBUTTONDOWN": 0x020B,
+            "WM_XBUTTONUP": 0x020C,
+            "WM_MOUSEHWHEEL": 0x020E,
+            "WM_NCMOUSEMOVE": 0x00A0,
+            "WM_NCLBUTTONDOWN": 0x00A1,
+            "WM_NCRBUTTONDOWN": 0x00A4,
+            "WM_NCMBUTTONDOWN": 0x00A7,
+        }
+    )
+)
+
 CCHDEVICENAME = 32
 WHEEL_DELTA = 120
 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
 GENERIC_WRITE = 0x40000000
 CREATE_ALWAYS = 2
 FILE_ATTRIBUTE_NORMAL = 0x80
+INPUT_EXTRA_INFO = 0x504C4854

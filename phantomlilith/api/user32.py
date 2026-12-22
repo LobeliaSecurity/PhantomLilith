@@ -4,7 +4,7 @@ import ctypes
 import ctypes.wintypes
 
 from phantomlilith.errors import check_bool, raise_last_error
-from phantomlilith.structs.gui import INPUT, MONITORINFOEXW, POINT, RECT, WINDOWPLACEMENT
+from phantomlilith.structs.gui import INPUT, MONITORINFOEXW, MSG, POINT, RECT, WINDOWPLACEMENT
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 
@@ -21,9 +21,13 @@ WPARAM = ctypes.wintypes.WPARAM
 LPWSTR = ctypes.wintypes.LPWSTR
 LPCWSTR = ctypes.wintypes.LPCWSTR
 HANDLE = ctypes.c_void_p
+HHOOK = ctypes.wintypes.HHOOK
+HINSTANCE = ctypes.wintypes.HINSTANCE
+LRESULT = ctypes.c_ssize_t
 
 WNDENUMPROC = ctypes.WINFUNCTYPE(BOOL, HWND, LPARAM)
 MONITORENUMPROC = ctypes.WINFUNCTYPE(BOOL, HMONITOR, HDC, ctypes.POINTER(RECT), LPARAM)
+HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, INT, WPARAM, LPARAM)
 
 user32.EnumWindows.argtypes = [WNDENUMPROC, LPARAM]
 user32.EnumWindows.restype = BOOL
@@ -147,6 +151,27 @@ user32.SetClipboardData.restype = HANDLE
 
 user32.IsClipboardFormatAvailable.argtypes = [UINT]
 user32.IsClipboardFormatAvailable.restype = BOOL
+
+user32.SetWindowsHookExW.argtypes = [INT, HOOKPROC, HINSTANCE, DWORD]
+user32.SetWindowsHookExW.restype = HHOOK
+
+user32.UnhookWindowsHookEx.argtypes = [HHOOK]
+user32.UnhookWindowsHookEx.restype = BOOL
+
+user32.CallNextHookEx.argtypes = [HHOOK, INT, WPARAM, LPARAM]
+user32.CallNextHookEx.restype = LRESULT
+
+user32.GetMessageW.argtypes = [ctypes.POINTER(MSG), HWND, UINT, UINT]
+user32.GetMessageW.restype = INT
+
+user32.TranslateMessage.argtypes = [ctypes.POINTER(MSG)]
+user32.TranslateMessage.restype = BOOL
+
+user32.DispatchMessageW.argtypes = [ctypes.POINTER(MSG)]
+user32.DispatchMessageW.restype = LRESULT
+
+user32.PostThreadMessageW.argtypes = [DWORD, UINT, WPARAM, LPARAM]
+user32.PostThreadMessageW.restype = BOOL
 
 if hasattr(user32, "SetProcessDpiAwarenessContext"):
     user32.SetProcessDpiAwarenessContext.argtypes = [HANDLE]

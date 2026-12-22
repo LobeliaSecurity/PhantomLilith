@@ -7,6 +7,13 @@ from phantomlilith.clipboard import get_clipboard_text, set_clipboard_text
 from phantomlilith.debug import DebugSession, attach, launch
 from phantomlilith.errors import DebuggerError, NtStatusError, PhantomLilithError, Win32Error
 from phantomlilith.input import click, double_click, drag, hotkey, key, move, scroll, type_text
+from phantomlilith.input_guard import (
+    InputGuard,
+    ResumeGate,
+    UserInputEvent,
+    pause_on_user_input,
+    wait_if_paused,
+)
 from phantomlilith.memory import MemoryMap, MemoryRegion
 from phantomlilith.process import Module, Process, ProcessSnapshot, Thread, find_process, list_processes, open_process
 from phantomlilith.scan import ScanSession, SearchHit
@@ -27,6 +34,7 @@ __all__ = [
     "DebugSession",
     "DebuggerError",
     "Frame",
+    "InputGuard",
     "MemoryMap",
     "MemoryRegion",
     "Module",
@@ -38,7 +46,9 @@ __all__ = [
     "PhantomLilithError",
     "Process",
     "ProcessSnapshot",
+    "ResumeGate",
     "Thread",
+    "UserInputEvent",
     "Win32Error",
     "WindowInfo",
     "attach",
@@ -57,12 +67,14 @@ __all__ = [
     "list_windows",
     "move",
     "open_process",
+    "pause_on_user_input",
     "screenshot",
     "scroll",
     "set_clipboard_text",
     "stream_frames",
     "structs",
     "type_text",
+    "wait_if_paused",
     "wait_until",
     "wait_window",
 ]

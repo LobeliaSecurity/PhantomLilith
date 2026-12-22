@@ -110,6 +110,22 @@ window.type_text("hello")
 window.hotkey("ctrl", "s")
 ```
 
+Pause automation when the user presses a key or moves the mouse. Injected `SendInput` events are ignored. `on_pause` and `resume_when` can inspect a screenshot before `ResumeGate.resume()`:
+
+```python
+baseline = window.screenshot()
+
+def resume_when(event, gate):
+    current = window.screenshot()
+    return not current.diff(baseline)["changed"]
+
+with phantomlilith.pause_on_user_input(resume_when=resume_when) as guard:
+    window.click(40, 40)
+    window.type_text("hello")
+```
+
+`ResumeGate` is promise-like: `gate.wait()`, `gate.then(callback)`, and `await gate.wait_async()`.
+
 Wait for a window, capture with DXGI fallback, and inspect a stopped thread:
 
 ```python

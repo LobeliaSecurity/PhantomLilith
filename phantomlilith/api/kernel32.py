@@ -75,6 +75,9 @@ kernel32.GetCurrentProcessId.restype = DWORD
 kernel32.GetCurrentThreadId.argtypes = []
 kernel32.GetCurrentThreadId.restype = DWORD
 
+kernel32.GetModuleHandleW.argtypes = [LPCWSTR]
+kernel32.GetModuleHandleW.restype = HANDLE
+
 kernel32.DebugActiveProcess.argtypes = [DWORD]
 kernel32.DebugActiveProcess.restype = BOOL
 

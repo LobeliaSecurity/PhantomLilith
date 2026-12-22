@@ -135,3 +135,34 @@ class INPUT(Structure):
         ("type", DWORD),
         ("union", INPUTUNION),
     ]
+
+
+class KBDLLHOOKSTRUCT(Structure):
+    _fields_ = [
+        ("vkCode", DWORD),
+        ("scanCode", DWORD),
+        ("flags", DWORD),
+        ("time", DWORD),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class MSLLHOOKSTRUCT(Structure):
+    _fields_ = [
+        ("pt", POINT),
+        ("mouseData", DWORD),
+        ("flags", DWORD),
+        ("time", DWORD),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class MSG(Structure):
+    _fields_ = [
+        ("hwnd", HANDLE),
+        ("message", UINT),
+        ("wParam", ctypes.wintypes.WPARAM),
+        ("lParam", ctypes.wintypes.LPARAM),
+        ("time", DWORD),
+        ("pt", POINT),
+    ]
