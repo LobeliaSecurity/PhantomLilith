@@ -143,6 +143,8 @@ class DecodedInstruction:
     is_call: bool
     is_ret: bool
     is_jump: bool
+    mem_access: str | None = None
+    relative_target: int | None = None
 
 
 def _modrm_len(data: bytes, offset: int, address_size_16: bool = False) -> int:
@@ -178,6 +180,14 @@ def _modrm_len(data: bytes, offset: int, address_size_16: bool = False) -> int:
 
 
 def decode_x64(data: bytes) -> DecodedInstruction:
+    """Return instruction length and coarse control-flow classification."""
+    decoded = _decode_x64_raw(data)
+    decoded.mem_access = _classify_mem_access(data, decoded)
+    decoded.relative_target = _relative_displacement(data, decoded)
+    return decoded
+
+
+def _decode_x64_raw(data: bytes) -> DecodedInstruction:
     """Return instruction length and coarse control-flow classification."""
     if not data:
         raise ValueError("empty instruction buffer")
@@ -332,6 +342,94 @@ def decode_x64(data: bytes) -> DecodedInstruction:
         return DecodedInstruction(i, is_call, is_ret, is_jump)
 
     return DecodedInstruction(i, is_call, is_ret, is_jump)
+
+
+def _skip_prefixes(data: bytes) -> tuple[int, bool, bool, bool]:
+    i = 0
+    operand16 = False
+    address16 = False
+    rex_w = False
+    while i < len(data) and (data[i] in PREFIXES or 0x40 <= data[i] <= 0x4F):
+        b = data[i]
+        if b == 0x66:
+            operand16 = True
+        elif b == 0x67:
+            address16 = True
+        elif 0x40 <= b <= 0x4F:
+            rex_w = bool(b & 0x08)
+        i += 1
+        if i > 15:
+            break
+    return i, operand16, address16, rex_w
+
+
+def _signed_disp(data: bytes, offset: int, size: int) -> int | None:
+    if offset + size > len(data):
+        return None
+    return int.from_bytes(data[offset : offset + size], "little", signed=True)
+
+
+def _relative_displacement(data: bytes, decoded: DecodedInstruction) -> int | None:
+    if not data:
+        return None
+    i, _operand16, address16, _rex_w = _skip_prefixes(data)
+    if i >= len(data):
+        return None
+    op = data[i]
+    i += 1
+    if op in {0xE8, 0xE9}:
+        return _signed_disp(data, i, 4)
+    if op == 0xEB or 0x70 <= op <= 0x7F or 0xE0 <= op <= 0xE3:
+        return _signed_disp(data, i, 1)
+    if op == 0x0F and i < len(data) and 0x80 <= data[i] <= 0x8F:
+        return _signed_disp(data, i + 1, 4)
+    if i >= len(data):
+        return None
+    if op in {0x8D, 0x8B, 0x89, 0x3B, 0x39, 0x85, 0x01, 0x03, 0x29, 0x2B, 0x31, 0x33} or (
+        op == 0x0F and data[i] in {0xB6, 0xB7, 0xBE, 0xBF}
+    ):
+        modrm_at = i + 1 if op == 0x0F else i
+        if modrm_at >= len(data):
+            return None
+        modrm = data[modrm_at]
+        mod = modrm >> 6
+        rm = modrm & 7
+        if not address16 and mod == 0 and rm == 5:
+            disp_at = modrm_at + 1
+            return _signed_disp(data, disp_at, 4)
+    return None
+
+
+def _classify_mem_access(data: bytes, decoded: DecodedInstruction) -> str | None:
+    if decoded.is_call or decoded.is_jump or decoded.is_ret:
+        return "execute"
+    if not data:
+        return None
+    i, _operand16, _address16, _rex_w = _skip_prefixes(data)
+    if i >= len(data):
+        return None
+    op = data[i]
+    write_ops = {
+        0x88, 0x89, 0xC6, 0xC7, 0x00, 0x01, 0x08, 0x09, 0x10, 0x11,
+        0x20, 0x21, 0x28, 0x29, 0x30, 0x31, 0xA2, 0xA3,
+    }
+    read_ops = {
+        0x8A, 0x8B, 0x8D, 0x02, 0x03, 0x0A, 0x0B, 0x12, 0x13,
+        0x22, 0x23, 0x2A, 0x2B, 0x32, 0x33, 0x38, 0x39, 0x3A, 0x3B,
+        0x84, 0x85, 0xA0, 0xA1,
+    }
+    if op in write_ops:
+        return "write"
+    if op in read_ops:
+        return "read"
+    if op in {0x80, 0x81, 0x82, 0x83, 0xF6, 0xF7, 0xFE, 0xFF} and i + 1 < len(data):
+        reg = (data[i + 1] >> 3) & 7
+        if op in {0xF6, 0xF7} and reg in {0, 1}:
+            return "read"
+        if op == 0xFF and reg in {0, 1, 6}:
+            return "write"
+        return "readwrite"
+    return None
 
 
 def instruction_length(data: bytes) -> int:

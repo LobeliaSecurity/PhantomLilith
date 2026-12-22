@@ -121,6 +121,96 @@ class DebugSessionTests(unittest.TestCase):
         self.session.step_into()
         self.assertTrue(run_until(self.session, lambda: "step_into" in steps, timeout=5))
 
+    def test_symbol_breakpoint_disable_and_stop(self):
+        self.session = launch([sys.executable, "-c", CHILD_SLEEP], kill_on_exit=True)
+        hits = []
+        bp = self.session.breakpoints.software(
+            "ntdll.dll!NtClose", lambda event: hits.append(event.address), name="NtClose"
+        )
+        self.assertEqual(bp.address, self.session.process.resolve("ntdll.dll!NtClose"))
+        self.assertIs(self.session.breakpoints.find(name="NtClose"), bp)
+        bp.disable()
+        self.assertNotEqual(self.session.process.memory.read(bp.address, 1), b"\xCC")
+        bp.enable()
+        self.assertEqual(self.session.process.memory.read(bp.address, 1), b"\xCC")
+        bp.action = "stop"
+        self.session.run()
+        self.assertGreaterEqual(bp.hit_count, 1)
+        self.assertTrue(hits)
+        self.assertFalse(self.session.running)
+
+    def test_hardware_condition_and_log_action(self):
+        self.session = launch([sys.executable, "-c", CHILD_SLEEP], kill_on_exit=True)
+        hits = []
+        target = self.session.process.resolve("ntdll.dll!NtClose")
+        self.session.breakpoints.hardware(
+            target,
+            lambda event: hits.append(event.extra.get("fault_rip")),
+            access="execute",
+            condition=lambda event: event.context is not None and event.context.rip == target,
+            action="log",
+        )
+        self.assertTrue(run_until(self.session, lambda: len(hits) >= 1, timeout=5))
+
+    def test_run_to_and_watch_values(self):
+        marker = Path(tempfile.gettempdir()) / f"phantomlilith_watch_{time.time_ns()}.txt"
+        child = (
+            "import ctypes, time, pathlib\n"
+            f"p = pathlib.Path(r'{marker}')\n"
+            "buf = ctypes.c_uint32(0)\n"
+            "p.write_text(hex(ctypes.addressof(buf)))\n"
+            "time.sleep(1.0)\n"
+            "buf.value = 0xAABBCCDD\n"
+            "time.sleep(6)\n"
+        )
+        self.session = launch([sys.executable, "-c", child], kill_on_exit=True)
+        hits = []
+
+        def waiter():
+            deadline = time.time() + 4
+            text = ""
+            while time.time() < deadline:
+                if marker.exists():
+                    text = marker.read_text().strip()
+                    if text:
+                        break
+                time.sleep(0.05)
+            if not text:
+                self.session._stop_requested = True
+                return
+            address = int(text, 16)
+            self.session.breakpoints.hardware(
+                address,
+                lambda event: hits.append(
+                    (event.extra.get("old_value"), event.extra.get("new_value"))
+                ),
+                access="write",
+                size=4,
+            )
+
+        thread = threading.Thread(target=waiter, daemon=True)
+        thread.start()
+        run_until(self.session, lambda: bool(hits), timeout=6)
+        thread.join(timeout=1)
+        self.assertTrue(hits)
+        self.assertEqual(hits[0][1], (0xAABBCCDD).to_bytes(4, "little"))
+        marker.unlink(missing_ok=True)
+
+        self.session.kill()
+        self.session.detach()
+        self.session = launch([sys.executable, "-c", CHILD_SLEEP], kill_on_exit=True)
+        target = self.session.process.resolve("ntdll.dll!NtClose")
+        self.session.run_to(target)
+        self.session.run()
+        self.assertIsNotNone(self.session.last_event)
+        self.assertFalse(self.session.running)
+
+    def test_deferred_breakpoint_for_missing_module(self):
+        self.session = launch([sys.executable, "-c", CHILD_SLEEP], kill_on_exit=True)
+        bp = self.session.breakpoints.defer("missing_module_zz.dll!Nope", name="deferred")
+        self.assertTrue(bp.deferred)
+        self.assertIs(self.session.breakpoints.find(name="deferred"), bp)
+
     def test_wow64_rejected_when_available(self):
         candidates = [
             Path(r"C:\Windows\SysWOW64\notepad.exe"),

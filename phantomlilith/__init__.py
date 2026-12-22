@@ -6,6 +6,7 @@ from phantomlilith.debug import DebugSession, attach, launch
 from phantomlilith.errors import DebuggerError, NtStatusError, PhantomLilithError, Win32Error
 from phantomlilith.memory import MemoryMap, MemoryRegion
 from phantomlilith.process import Module, Process, ProcessSnapshot, Thread, find_process, list_processes, open_process
+from phantomlilith.scan import ScanSession, SearchHit
 
 __all__ = [
     "Breakpoint",
@@ -14,6 +15,8 @@ __all__ = [
     "MemoryMap",
     "MemoryRegion",
     "Module",
+    "ScanSession",
+    "SearchHit",
     "NtStatusError",
     "PhantomLilithError",
     "Process",

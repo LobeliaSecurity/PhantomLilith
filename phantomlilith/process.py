@@ -399,6 +399,7 @@ class Process:
         self.threads: dict[int, Thread] = {}
         self._modules: dict[str, Module] = {}
         self.memory = MemoryMap(self._require_handle)
+        self.memory.bind_process(self)
         self.peb = PebView(self)
         self._owns_handle = True
 
@@ -525,6 +526,19 @@ class Process:
         drop = [key for key, module in self._modules.items() if module.base == base]
         for key in drop:
             del self._modules[key]
+
+    def refresh_threads(self) -> dict[int, Thread]:
+        try:
+            tids = kernel32.enum_process_threads(self.pid)
+        except Exception as exc:
+            logger.debug("thread enumeration failed: %s", exc)
+            tids = list(self.threads)
+        for tid in tids:
+            if tid not in self.threads:
+                thread = Thread(self, tid)
+                self.add_thread(thread)
+                thread.refresh_teb()
+        return self.threads
 
     def add_thread(self, thread: Thread) -> None:
         self.threads[thread.tid] = thread

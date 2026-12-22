@@ -10,6 +10,12 @@ Current version: 0.1.0
 pip install git+https://github.com/LobeliaSecurity/PhantomLilith.git
 ```
 
+## Breaking changes in the search / breakpoint API
+
+- `MemoryMap.search()` / `rescan()` / `search_async()` now return `list[SearchHit]` instead of `list[int]`.
+- Breakpoint helpers accept either a raw address or a symbol string such as `"ntdll.dll!NtClose"`.
+- Search results keep module / section metadata, and scan state lives on `ScanSession`.
+
 ## Example
 
 ```python
@@ -22,8 +28,7 @@ def on_hit(event):
 
 proc = phantomlilith.find_process("notepad.exe")
 with phantomlilith.attach(proc.pid) as session:
-    ntdll = session.process.modules["ntdll.dll"]
-    session.breakpoints.software(ntdll.export("NtClose"), on_hit, name="NtClose")
+    session.breakpoints.software("ntdll.dll!NtClose", on_hit, name="NtClose", action="log")
     session.run()
 ```
 
@@ -50,17 +55,31 @@ with phantomlilith.open_process(os.getpid()) as process:
     print(process.modules["ntdll.dll"])
     print(process.peb.command_line)
     print(process.memory.read(process.image_base, 2))
-    print(process.memory.search("4D 5A", start=process.image_base, size=2))
+    hits = process.memory.search("4D 5A", start=process.image_base, size=2)
+    print(hex(hits[0].address), hits[0].module)
 ```
 
-Search, rescan, and async helpers:
+Search, rescan, typed values, and async helpers:
 
 ```python
 import asyncio
 
 hits = process.memory.search(b"MZ", max_hits=8, executable=True)
 hits = process.memory.rescan(hits, compare="unchanged")
+hits = process.memory.search_value(100, type="u32", writable=True)
+hits = process.memory.search_string("token", encoding="utf-16le")
+hits = process.memory.search(b"MZ", module="ntdll.dll", section=".text")
 hits = asyncio.run(process.memory.search_async("4D 5A ?? 00", max_hits=4))
+print(hits[0].address, hits[0].preview)
+```
+
+Watch a search hit and stop on write:
+
+```python
+hits = process.memory.search_value(0xA1B2C3D4, type="u32", writable=True, max_hits=4)
+session.breakpoints.watch_hits(hits, access="write", action="stop")
+session.run()
+print(session.last_event.extra.get("old_value"), session.last_event.extra.get("new_value"))
 ```
 
 

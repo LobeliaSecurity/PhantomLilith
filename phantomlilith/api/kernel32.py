@@ -3,9 +3,9 @@ from __future__ import annotations
 import ctypes
 import ctypes.wintypes
 
-from phantomlilith.errors import check_bool, check_handle
+from phantomlilith.errors import check_bool, check_handle, raise_last_error
 from phantomlilith.structs.debug import DEBUG_EVENT
-from phantomlilith.structs.memory import MEMORY_BASIC_INFORMATION
+from phantomlilith.structs.memory import HEAPENTRY32, HEAPLIST32, MEMORY_BASIC_INFORMATION, THREADENTRY32
 from phantomlilith.structs.process import PROCESS_INFORMATION, STARTUPINFOW
 
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -180,6 +180,27 @@ kernel32.FormatMessageW.argtypes = [
 ]
 kernel32.FormatMessageW.restype = DWORD
 
+kernel32.CreateToolhelp32Snapshot.argtypes = [DWORD, DWORD]
+kernel32.CreateToolhelp32Snapshot.restype = HANDLE
+
+kernel32.Thread32First.argtypes = [HANDLE, ctypes.POINTER(THREADENTRY32)]
+kernel32.Thread32First.restype = BOOL
+
+kernel32.Thread32Next.argtypes = [HANDLE, ctypes.POINTER(THREADENTRY32)]
+kernel32.Thread32Next.restype = BOOL
+
+kernel32.Heap32ListFirst.argtypes = [HANDLE, ctypes.POINTER(HEAPLIST32)]
+kernel32.Heap32ListFirst.restype = BOOL
+
+kernel32.Heap32ListNext.argtypes = [HANDLE, ctypes.POINTER(HEAPLIST32)]
+kernel32.Heap32ListNext.restype = BOOL
+
+kernel32.Heap32First.argtypes = [ctypes.POINTER(HEAPENTRY32), DWORD, ctypes.c_size_t]
+kernel32.Heap32First.restype = BOOL
+
+kernel32.Heap32Next.argtypes = [ctypes.POINTER(HEAPENTRY32)]
+kernel32.Heap32Next.restype = BOOL
+
 
 def close_handle(handle: int) -> None:
     if handle:
@@ -214,3 +235,63 @@ def reset_event(handle: int) -> None:
 
 def continue_debug_event(pid: int, tid: int, status: int) -> None:
     check_bool(kernel32.ContinueDebugEvent(pid, tid, status), "ContinueDebugEvent")
+
+
+def create_toolhelp_snapshot(flags: int, pid: int) -> int:
+    handle = kernel32.CreateToolhelp32Snapshot(flags, pid)
+    if not handle or int(handle) == ctypes.c_void_p(-1).value:
+        raise_last_error("CreateToolhelp32Snapshot")
+    return int(handle)
+
+
+def enum_process_threads(pid: int) -> list[int]:
+    from phantomlilith.defines import CreateToolhelp32SnapshotFlags
+
+    snapshot = create_toolhelp_snapshot(CreateToolhelp32SnapshotFlags.TH32CS_SNAPTHREAD, 0)
+    tids: list[int] = []
+    try:
+        entry = THREADENTRY32()
+        entry.dwSize = ctypes.sizeof(THREADENTRY32)
+        if not kernel32.Thread32First(snapshot, ctypes.byref(entry)):
+            return tids
+        while True:
+            if int(entry.th32OwnerProcessID) == int(pid):
+                tids.append(int(entry.th32ThreadID))
+            if not kernel32.Thread32Next(snapshot, ctypes.byref(entry)):
+                break
+        return tids
+    finally:
+        close_handle(snapshot)
+
+
+def enum_process_heaps(pid: int) -> list[tuple[int, int]]:
+    from phantomlilith.defines import CreateToolhelp32SnapshotFlags
+
+    snapshot = create_toolhelp_snapshot(
+        CreateToolhelp32SnapshotFlags.TH32CS_SNAPHEAPLIST, int(pid)
+    )
+    heaps: list[tuple[int, int]] = []
+    try:
+        heap = HEAPLIST32()
+        heap.dwSize = ctypes.sizeof(HEAPLIST32)
+        if not kernel32.Heap32ListFirst(snapshot, ctypes.byref(heap)):
+            return heaps
+        while True:
+            heap_id = int(heap.th32HeapID)
+            entry = HEAPENTRY32()
+            entry.dwSize = ctypes.sizeof(HEAPENTRY32)
+            if kernel32.Heap32First(ctypes.byref(entry), int(pid), heap_id):
+                while True:
+                    address = int(entry.dwAddress)
+                    size = int(entry.dwBlockSize)
+                    if address and size:
+                        heaps.append((address, size))
+                    if not kernel32.Heap32Next(ctypes.byref(entry)):
+                        break
+            elif heap_id:
+                heaps.append((heap_id, 0x1000))
+            if not kernel32.Heap32ListNext(snapshot, ctypes.byref(heap)):
+                break
+        return heaps
+    finally:
+        close_handle(snapshot)

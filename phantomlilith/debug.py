@@ -17,6 +17,7 @@ from phantomlilith.defines import (
     ContinueStatus,
     CreateProcessFlags,
     DebugEventCodes,
+    PAGE_SIZE,
     StatusCodes,
     TimeoutInterval,
 )
@@ -282,6 +283,11 @@ class DebugSession:
                 if raw is None:
                     continue
                 event = self._dispatch(raw, initial=False)
+                if self._stop_flag and event.extra.get("stop"):
+                    self._pending_raw = raw
+                    self._pending_event = event
+                    self.running = False
+                    break
                 self._continue_event(raw, event)
         except KeyboardInterrupt:
             logger.debug("keyboard interrupt, stopping debug loop")
@@ -307,6 +313,34 @@ class DebugSession:
         context.enable_trap_flag()
         thread.set_context(context)
         self._pending_step[thread.tid] = {"reason": "step_into"}
+
+    def run_to(self, address: int | str, thread: Thread | None = None) -> None:
+        resolved, _spec = self.breakpoints.resolve_address(address)
+        if resolved is None:
+            raise DebuggerError(f"cannot resolve address: {address}")
+        bp = Breakpoint(
+            address=resolved,
+            kind="software",
+            one_shot=True,
+            action="stop",
+            name="run_to",
+            table=self.breakpoints,
+        )
+        self.breakpoints.temp_software[resolved] = bp
+        if self.attached:
+            self.breakpoints._install_software(bp)
+
+    def step_out(self, thread: Thread | None = None) -> None:
+        thread = thread or self._current_thread()
+        context = thread.get_context()
+        try:
+            raw = self.process.memory.read(context.rsp, 8)
+        except Exception as exc:
+            raise DebuggerError(f"cannot read return address: {exc}") from exc
+        target = int.from_bytes(raw, "little")
+        if not target:
+            raise DebuggerError("return address is null")
+        self.run_to(target, thread)
 
     def step_over(self, thread: Thread | None = None) -> None:
         thread = thread or self._current_thread()
@@ -368,8 +402,6 @@ class DebugSession:
         )
 
     def apply_hardware_breakpoints(self, threads: list[Thread] | None = None) -> None:
-        addresses = self.breakpoints.hardware_addresses()
-        dr7 = self.breakpoints.encode_dr7()
         flags = (
             ContextFlags.CONTEXT_DEBUG_REGISTERS
             | ContextFlags.CONTEXT_CONTROL
@@ -378,6 +410,8 @@ class DebugSession:
         targets = list(self.process.threads.values()) if threads is None else threads
         for thread in targets:
             try:
+                addresses = self.breakpoints.hardware_addresses(thread.tid)
+                dr7 = self.breakpoints.encode_dr7(thread.tid)
                 context = thread.get_context(flags)
                 context.raw.Dr0 = addresses[0]
                 context.raw.Dr1 = addresses[1]
@@ -567,6 +601,10 @@ class DebugSession:
         self.process.refresh_modules()
         self.process.memory.invalidate()
         name = path.split("\\")[-1] if path else f"mod_{base:X}"
+        try:
+            self.breakpoints.resolve_deferred(name)
+        except Exception as exc:
+            logger.debug("deferred breakpoint resolve failed: %s", exc)
         event = DebugEvent(
             session=self,
             raw=raw,
@@ -581,6 +619,12 @@ class DebugSession:
 
     def _on_unload_dll(self, raw: DEBUG_EVENT) -> DebugEvent:
         base = int(raw.u.UnloadDll.lpBaseOfDll or 0)
+        module = next((item for item in self.process.modules.values() if item.base == base), None)
+        size = int(module.size) if module is not None else PAGE_SIZE
+        try:
+            self.breakpoints.park_module(base, size)
+        except Exception as exc:
+            logger.debug("breakpoint park failed: %s", exc)
         self.process.remove_module(base)
         self.process.memory.invalidate()
         return DebugEvent(
@@ -665,10 +709,9 @@ class DebugSession:
             event.continue_status = ContinueStatus.DBG_CONTINUE
             event.cpu = thread.get_context()
             event.cpu.rip = address
-            if fired and bp.callback:
-                bp.callback(event)
+            self._finish_breakpoint(event, bp, fired)
             event.flush_context()
-            if bp.one_shot:
+            if bp.one_shot and fired:
                 self.breakpoints.remove(bp)
             else:
                 context = thread.get_context()
@@ -705,18 +748,34 @@ class DebugSession:
             event.extra["reason"] = "reenable_software"
             return event
         if hw:
-            hw.should_fire(event)
+            fired = hw.should_fire(event)
             event.kind = "breakpoint"
             event.breakpoint = hw
             event.address = hw.address
             event.continue_status = ContinueStatus.DBG_CONTINUE
-            if hw.callback and hw.hit_count > hw.ignore_count:
-                hw.callback(event)
+            self._fill_watch_extra(event, hw, access=hw.access, fault=hw.address)
+            self._finish_breakpoint(event, hw, fired)
+            if hw.one_shot and fired:
+                self.breakpoints.remove(hw)
             context.raw.Dr6 = 0
             thread.set_context(context)
             event.cpu = context
             return event
         if pending and pending.get("reason") == "rearm_memory":
+            watch_event = pending.get("event")
+            watch_bp = pending.get("watch")
+            fired = bool(pending.get("fired"))
+            if watch_bp is not None:
+                try:
+                    new_value = self.process.memory.read(watch_bp.address, watch_bp.size, lift_guards=False)
+                except Exception:
+                    new_value = b""
+                watch_bp.last_value = new_value
+                if watch_event is not None:
+                    watch_event.extra["new_value"] = new_value
+                    self._finish_breakpoint(watch_event, watch_bp, fired)
+                    if watch_bp.one_shot and fired:
+                        self.breakpoints.remove(watch_bp)
             for bp in pending.get("breakpoints") or []:
                 self.breakpoints.rearm_memory(bp)
             context.disable_trap_flag()
@@ -725,6 +784,10 @@ class DebugSession:
             event.kind = "single_step"
             event.continue_status = ContinueStatus.DBG_CONTINUE
             event.extra["reason"] = "rearm_memory"
+            if watch_event is not None and watch_event.extra.get("stop"):
+                event.extra["stop"] = True
+                event.breakpoint = watch_bp
+                event.extra["fired"] = fired
             return event
         if pending and pending.get("reason") in {"step_into", "step_over"}:
             event.kind = "single_step"
@@ -748,9 +811,9 @@ class DebugSession:
         event.continue_status = ContinueStatus.DBG_CONTINUE
         if not page_bps:
             return event
+        access = {0: "read", 1: "write", 8: "execute"}.get(access_type, "read")
         if bp:
-            write_hit = access_type == 1
-            if bp.access == "write" and not write_hit:
+            if not self._memory_access_matches(bp, access, thread):
                 self._single_step_rearm_memory(thread, page_bps)
                 event.cpu = thread.get_context()
                 return event
@@ -759,17 +822,89 @@ class DebugSession:
             event.breakpoint = bp
             event.address = fault
             event.cpu = thread.get_context()
-            if fired and bp.callback:
-                bp.callback(event)
+            self._fill_watch_extra(event, bp, access=access, fault=fault)
             event.flush_context()
-            self._single_step_rearm_memory(thread, page_bps)
+            self._single_step_rearm_memory(
+                thread,
+                page_bps,
+                watch=bp,
+                event=event,
+                fired=fired,
+            )
             event.cpu = thread.get_context()
             return event
         self._single_step_rearm_memory(thread, page_bps)
         event.cpu = thread.get_context()
         return event
 
-    def _single_step_rearm_memory(self, thread: Thread, breakpoints) -> None:
+    def _memory_access_matches(self, bp: Breakpoint, access: str, thread: Thread) -> bool:
+        wanted = bp.access or "write"
+        if wanted in {"readwrite", "access"}:
+            return True
+        if wanted == access:
+            return True
+        try:
+            decoded = decode_x64(self.process.memory.read(thread.get_context().rip, 16))
+            if decoded.mem_access in {wanted, "readwrite"} and wanted != "execute":
+                return True
+            if wanted == "execute" and decoded.mem_access == "execute":
+                return access == "execute"
+        except Exception:
+            pass
+        return False
+
+    def _fill_watch_extra(self, event: DebugEvent, bp: Breakpoint, *, access: str, fault: int) -> None:
+        event.extra["access"] = access
+        event.extra["fault_address"] = fault
+        event.extra["fault_rip"] = event.context.rip if event.context else None
+        old_value = bp.last_value
+        try:
+            current = self.process.memory.read(bp.address, bp.size, lift_guards=False)
+        except Exception:
+            current = old_value
+        if bp.kind == "memory":
+            event.extra["old_value"] = current
+            event.extra["new_value"] = current
+            bp.last_value = current
+        else:
+            event.extra["old_value"] = old_value or current
+            event.extra["new_value"] = current
+            bp.last_value = current
+
+    def _finish_breakpoint(self, event: DebugEvent, bp: Breakpoint, fired: bool) -> None:
+        event.extra["fired"] = fired
+        if not fired:
+            return
+        if bp.action == "log":
+            message = f"breakpoint {bp.name or bp.kind} at 0x{bp.address:X} hits={bp.hit_count}"
+            logger.info(message)
+            event.extra["log"] = message
+        if bp.callback:
+            bp.callback(event)
+        if bp.break_on_return and event.thread is not None:
+            try:
+                raw = self.process.memory.read(event.thread.get_context().rsp, 8)
+                target = int.from_bytes(raw, "little")
+                if target:
+                    temp = Breakpoint(
+                        address=target,
+                        kind="software",
+                        one_shot=True,
+                        action=bp.action,
+                        callback=bp.callback,
+                        name=(bp.name or "return") + "_ret",
+                        thread_id=event.thread.tid,
+                        table=self.breakpoints,
+                    )
+                    self.breakpoints.temp_software[target] = temp
+                    self.breakpoints._install_software(temp)
+            except Exception as exc:
+                logger.debug("break_on_return failed: %s", exc)
+        if bp.action == "stop":
+            event.extra["stop"] = True
+            self._stop_flag = True
+
+    def _single_step_rearm_memory(self, thread: Thread, breakpoints, watch=None, event=None, fired=False) -> None:
         if isinstance(breakpoints, Breakpoint):
             breakpoints = [breakpoints]
         context = thread.get_context()
@@ -778,6 +913,9 @@ class DebugSession:
         self._pending_step[thread.tid] = {
             "reason": "rearm_memory",
             "breakpoints": list(breakpoints),
+            "watch": watch,
+            "event": event,
+            "fired": fired,
         }
 
     def _debug_image_name(self, remote_ptr, unicode: bool, file_handle) -> str:
