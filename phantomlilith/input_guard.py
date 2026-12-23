@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+import ctypes.wintypes
 import inspect
 import threading
 import time
@@ -43,6 +44,10 @@ _MOUSE_WHEEL = {
     WindowMessages.WM_MOUSEWHEEL,
     WindowMessages.WM_MOUSEHWHEEL,
 }
+
+
+# Small moves add up until the mouse has rested this long, so jitter is forgotten.
+_MOUSE_REST_SECONDS = 1.0
 
 
 @dataclass(frozen=True)
@@ -148,6 +153,7 @@ class InputGuard:
         self._keyboard_proc = None
         self._mouse_proc = None
         self._last_mouse: tuple[int, int] | None = None
+        self._last_move_time = 0.0
         self._started = False
 
     @property
@@ -169,7 +175,9 @@ class InputGuard:
             self._stop.clear()
             self._ready.clear()
             self._handler_error = None
-            self._last_mouse = None
+            # Known from the start, so that the first move already counts.
+            self._last_mouse = _cursor_position()
+            self._last_move_time = 0.0
             self._hook_thread = threading.Thread(
                 target=self._hook_loop,
                 name="PhantomLilithInputGuardHook",
@@ -391,7 +399,11 @@ class InputGuard:
                 if injected:
                     self._last_mouse = point
                 elif message in _MOUSE_MOVE and self.watch_mouse_move:
+                    now = time.monotonic()
+                    rested = now - self._last_move_time > _MOUSE_REST_SECONDS
+                    self._last_move_time = now
                     if self._mouse_moved_enough(point):
+                        self._last_mouse = point
                         self._begin_pause(
                             UserInputEvent(
                                 kind="mouse",
@@ -399,7 +411,8 @@ class InputGuard:
                                 timestamp=time.time(),
                             )
                         )
-                    self._last_mouse = point
+                    elif rested or self._last_mouse is None:
+                        self._last_mouse = point
                 elif message in _MOUSE_BUTTON and self.watch_mouse_buttons:
                     self._last_mouse = point
                     self._begin_pause(
@@ -432,6 +445,13 @@ class InputGuard:
         dx = abs(point[0] - previous[0])
         dy = abs(point[1] - previous[1])
         return dx >= self.mouse_move_threshold or dy >= self.mouse_move_threshold
+
+
+def _cursor_position() -> tuple[int, int] | None:
+    point = ctypes.wintypes.POINT()
+    if not ctypes.windll.user32.GetCursorPos(ctypes.byref(point)):
+        return None
+    return point.x, point.y
 
 
 _active_guard: InputGuard | None = None

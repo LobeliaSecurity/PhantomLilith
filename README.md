@@ -144,6 +144,12 @@ session.dump("crash.dmp")
 GDI capture can return a black image for some hardware-accelerated windows. `backend="auto"` tries DXGI Desktop Duplication first. `SendInput` moves the real cursor and focus, so keep the desktop free while a test is running.
 
 
+## Remote control for AI agents (experimental)
+
+`phantomlilith.remote` lets local AI agents operate other Windows machines that have PhantomLilith installed, through MCP: screen capture, exclusive mouse and keyboard control, background commands, and file transfer. Agents authenticate with client certificates, and every permission is denied unless the config allows it.
+
+You provide and isolate the target machine yourself, for example as a VM. See [docs/remote.md](docs/remote.md).
+
 ## Why a pure Python debugger?
 
 The goal is a debugger that is easy to set up, easy to change, and easy to share, without a native build step.

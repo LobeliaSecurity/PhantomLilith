@@ -11,4 +11,5 @@ setuptools.setup(
         x.parent.as_posix() for x in pathlib.Path(".").glob("**/__init__.py")
     ],
     python_requires=">=3.10",
+    extras_require={"remote-host": ["cryptography>=42.0.0"]},
 )

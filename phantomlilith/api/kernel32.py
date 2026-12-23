@@ -6,7 +6,11 @@ import ctypes.wintypes
 from phantomlilith.errors import check_bool, check_handle, raise_last_error
 from phantomlilith.structs.debug import DEBUG_EVENT
 from phantomlilith.structs.memory import HEAPENTRY32, HEAPLIST32, MEMORY_BASIC_INFORMATION, THREADENTRY32
-from phantomlilith.structs.process import PROCESS_INFORMATION, STARTUPINFOW
+from phantomlilith.structs.process import (
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    PROCESS_INFORMATION,
+    STARTUPINFOW,
+)
 
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
@@ -236,6 +240,45 @@ kernel32.Wow64GetThreadContext.restype = BOOL
 
 kernel32.Wow64SetThreadContext.argtypes = [HANDLE, ctypes.c_void_p]
 kernel32.Wow64SetThreadContext.restype = BOOL
+
+kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, LPCWSTR]
+kernel32.CreateJobObjectW.restype = HANDLE
+
+kernel32.SetInformationJobObject.argtypes = [HANDLE, ctypes.c_int, ctypes.c_void_p, DWORD]
+kernel32.SetInformationJobObject.restype = BOOL
+
+kernel32.AssignProcessToJobObject.argtypes = [HANDLE, HANDLE]
+kernel32.AssignProcessToJobObject.restype = BOOL
+
+kernel32.TerminateJobObject.argtypes = [HANDLE, UINT]
+kernel32.TerminateJobObject.restype = BOOL
+
+_JOB_LIMIT_ACTIVE_PROCESS = 0x0008
+_JOB_LIMIT_JOB_MEMORY = 0x0200
+_JOB_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+_JOB_EXTENDED_LIMIT_INFORMATION = 9
+
+
+def create_limited_job(memory_bytes: int, process_limit: int) -> int:
+    """Create a job that kills every member when its last handle closes."""
+    job = check_handle(kernel32.CreateJobObjectW(None, None), "CreateJobObjectW")
+    info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+    info.BasicLimitInformation.LimitFlags = (
+        _JOB_LIMIT_ACTIVE_PROCESS | _JOB_LIMIT_JOB_MEMORY | _JOB_LIMIT_KILL_ON_JOB_CLOSE
+    )
+    info.BasicLimitInformation.ActiveProcessLimit = process_limit
+    info.JobMemoryLimit = memory_bytes
+    try:
+        check_bool(
+            kernel32.SetInformationJobObject(
+                job, _JOB_EXTENDED_LIMIT_INFORMATION, ctypes.byref(info), ctypes.sizeof(info)
+            ),
+            "SetInformationJobObject",
+        )
+    except Exception:
+        close_handle(job)
+        raise
+    return job
 
 
 def close_handle(handle: int) -> None:
